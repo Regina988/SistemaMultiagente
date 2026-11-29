@@ -75,6 +75,8 @@ MonoBehaviour:
   comportamiento: 0
   velocidad: 1.2
   radioPaseo: 10
+  ruta: {fileID: 0}
+  inicioEnRuta: 0
   esMujer: 0
   prendaSuperior:
   - {fileID: 4890874501077874152}

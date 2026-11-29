@@ -1,14 +1,18 @@
+using Unity.Mathematics;
 using UnityEngine;
+using UnityEngine.Splines;
+using Random = UnityEngine.Random; // Unity.Mathematics también tiene un Random
 
 public enum Comportamiento
 {
     Parado,
-    Caminando
+    Caminando,  // paseo aleatorio alrededor de su posición inicial
+    SeguirRuta  // recorre siempre la misma ruta (Spline dibujado en la escena)
 }
 
 /// <summary>
 /// Persona en el bosque: objetivo o distractor. Controla la animación, el color de la
-/// ropa de arriba y, si camina, un paseo aleatorio alrededor de donde la pusieron.
+/// ropa de arriba y su movimiento: parada, paseo aleatorio o siguiendo una ruta fija.
 /// Va en la raíz de los prefabs Assets/Prefabs/Personas/Persona_*.prefab
 /// (generados con Herramientas → Crear prefabs de personas).
 /// </summary>
@@ -29,6 +33,14 @@ public class Persona : MonoBehaviour
     [Tooltip("Al caminar, se aleja como máximo esta distancia (m) de su posición inicial.")]
     public float radioPaseo = 10f;
 
+    [Header("Ruta (solo con Seguir Ruta)")]
+    [Tooltip("Spline dibujado en la escena (GameObject → Spline → Draw Spline Tool). " +
+             "Si la ruta es cerrada da vueltas; si es abierta va y regresa.")]
+    public SplineContainer ruta;
+    [Tooltip("Dónde empieza dentro de la ruta: 0 = inicio, 0.5 = a la mitad. " +
+             "Sirve para poner varias personas en la misma ruta sin que se encimen.")]
+    [Range(0f, 1f)] public float inicioEnRuta;
+
     // Los llena la herramienta que genera los prefabs.
     [HideInInspector] public bool esMujer;
     [HideInInspector] public Renderer[] prendaSuperior = new Renderer[0];
@@ -39,6 +51,9 @@ public class Persona : MonoBehaviour
     private Terrain terreno;
     private Vector3 origen;
     private Vector3 destino;
+    private float largoRuta;
+    private float distanciaEnRuta;
+    private int sentido = 1;
 
     private void Start()
     {
@@ -51,10 +66,25 @@ public class Persona : MonoBehaviour
 
         if (animator != null)
         {
-            string estado = (comportamiento == Comportamiento.Caminando ? "Caminar" : "Idle") + (esMujer ? "_F" : "_M");
+            bool camina = comportamiento != Comportamiento.Parado;
+            string estado = (camina ? "Caminar" : "Idle") + (esMujer ? "_F" : "_M");
             animator.Play(estado, 0, Random.value); // fase aleatoria: que no se muevan sincronizados
         }
         NuevoDestino();
+
+        if (comportamiento == Comportamiento.SeguirRuta)
+        {
+            if (ruta == null)
+            {
+                Debug.LogWarning($"{name}: está en Seguir Ruta pero no tiene ruta asignada; se queda parada.");
+                comportamiento = Comportamiento.Parado;
+                if (animator != null) animator.Play("Idle" + (esMujer ? "_F" : "_M"), 0, Random.value);
+            }
+            else
+            {
+                ColocarEnInicioDeRuta();
+            }
+        }
     }
 
     /// Cambia la prenda de arriba a su versión blanca (bw) y la tiñe; o la regresa a su material original.
@@ -83,6 +113,11 @@ public class Persona : MonoBehaviour
 
     private void Update()
     {
+        if (comportamiento == Comportamiento.SeguirRuta)
+        {
+            MoverEnRuta(velocidad * Time.deltaTime, instantaneo: false);
+            return;
+        }
         if (comportamiento != Comportamiento.Caminando) return;
 
         Vector3 hacia = destino - transform.position;
@@ -97,6 +132,53 @@ public class Persona : MonoBehaviour
         transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(dir), Time.deltaTime * 3f);
         transform.position += transform.forward * velocidad * Time.deltaTime;
         AsentarEnSuelo();
+    }
+
+    /// Pone a la persona en el punto de la ruta indicado por inicioEnRuta, mirando hacia donde va a caminar.
+    public void ColocarEnInicioDeRuta()
+    {
+        if (ruta == null) return;
+        terreno = Terrain.activeTerrain;
+        largoRuta = ruta.CalculateLength();
+        distanciaEnRuta = inicioEnRuta * largoRuta;
+        sentido = 1;
+        MoverEnRuta(0f, instantaneo: true);
+    }
+
+    /// Avanza una distancia (m) sobre la ruta. Ruta cerrada: da vueltas. Ruta abierta: va y regresa.
+    private void MoverEnRuta(float avance, bool instantaneo)
+    {
+        if (largoRuta <= 0.01f) return;
+
+        distanciaEnRuta += sentido * avance;
+        if (ruta.Spline.Closed)
+        {
+            distanciaEnRuta = Mathf.Repeat(distanciaEnRuta, largoRuta);
+        }
+        else if (distanciaEnRuta > largoRuta)
+        {
+            distanciaEnRuta = 2f * largoRuta - distanciaEnRuta;
+            sentido = -1;
+        }
+        else if (distanciaEnRuta < 0f)
+        {
+            distanciaEnRuta = -distanciaEnRuta;
+            sentido = 1;
+        }
+
+        ruta.Evaluate(distanciaEnRuta / largoRuta, out float3 pos, out float3 tangente, out float3 _);
+        transform.position = pos;
+        AsentarEnSuelo();
+
+        Vector3 dir = (Vector3)tangente * sentido;
+        dir.y = 0f;
+        if (dir.sqrMagnitude > 0.0001f)
+        {
+            Quaternion objetivo = Quaternion.LookRotation(dir.normalized);
+            transform.rotation = instantaneo
+                ? objetivo
+                : Quaternion.Slerp(transform.rotation, objetivo, Time.deltaTime * 6f);
+        }
     }
 
     private void NuevoDestino()
@@ -114,10 +196,39 @@ public class Persona : MonoBehaviour
     }
 
 #if UNITY_EDITOR
-    // Ver el color de la ropa en el editor sin darle Play.
+    // Ver el color de la ropa y la posición inicial en la ruta sin darle Play.
     private void OnValidate()
     {
-        UnityEditor.EditorApplication.delayCall += () => { if (this != null) AplicarRopa(); };
+        UnityEditor.EditorApplication.delayCall += () =>
+        {
+            if (this == null) return;
+            AplicarRopa();
+            if (!Application.isPlaying && comportamiento == Comportamiento.SeguirRuta && ruta != null &&
+                gameObject.scene.IsValid())
+            {
+                Vector3 antes = transform.position;
+                ColocarEnInicioDeRuta();
+                if (transform.position != antes)
+                {
+                    UnityEditor.EditorUtility.SetDirty(transform);
+                    UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(gameObject.scene);
+                }
+            }
+        };
+    }
+
+    [UnityEditor.MenuItem("Herramientas/Colocar personas al inicio de su ruta")]
+    private static void ColocarTodas()
+    {
+        int n = 0;
+        foreach (Persona p in FindObjectsByType<Persona>(FindObjectsSortMode.None))
+        {
+            if (p.comportamiento != Comportamiento.SeguirRuta || p.ruta == null) continue;
+            UnityEditor.Undo.RecordObject(p.transform, "Colocar personas en su ruta");
+            p.ColocarEnInicioDeRuta();
+            n++;
+        }
+        Debug.Log($"{n} personas colocadas al inicio de su ruta. Guarda la escena (Cmd/Ctrl + S).");
     }
 
     private void OnDrawGizmosSelected()
