@@ -57,6 +57,9 @@ public static class CentrarCamara
         // Sin niebla para esta cámara: a esta distancia taparía todo el bosque.
         if (cam.GetComponent<CamaraSinNiebla>() == null)
             Undo.AddComponent<CamaraSinNiebla>(cam.gameObject);
+        // Más detalle solo para esta cámara: desde lejos los LODs simplifican o esconden todo.
+        if (cam.GetComponent<CamaraAltaCalidad>() == null)
+            Undo.AddComponent<CamaraAltaCalidad>(cam.gameObject);
 
         UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(cam.gameObject.scene);
         Debug.Log($"Cámara '{cam.name}' centrada: apunta a {centro} desde {distancia:F0} m, " +
