@@ -5,12 +5,7 @@
 La simulación con AgentPy estará dentro de `python/`, separada de los servidores actuales.
 
 ```text
-python/
-│
-├── servidor_enjambre.py
-├── servidor_vision.py
-│
-└── swarm_sim/
+agentpy/
     ├── main.py
     ├── model.py
     │
