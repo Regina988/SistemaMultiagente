@@ -1,0 +1,8 @@
+# Entorno separado para coordinación, sin cambiar los requisitos existentes.
+agentpy==0.1.5
+numpy>=1.26,<2
+SALib>=1.4.7,<1.5
+opencv-python>=4.7,<4.12
+ultralytics>=8.3,<9
+openvino>=2024
+websockets>=12,<16
