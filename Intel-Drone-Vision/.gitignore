@@ -12,6 +12,9 @@ venv/
 *.bin
 *.xml
 models/
+datasets/
+runs/
+model_comparison.csv
 
 # IDE
 .vscode/

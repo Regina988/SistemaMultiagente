@@ -16,7 +16,7 @@ async def lifespan(app: FastAPI):
     if not MODEL_PATH.exists():
         raise RuntimeError(
             f"Model not found: {MODEL_PATH}. "
-            "Run python export_model.py first."
+            "Set VISION_MODEL_PATH to an exported OpenVINO model directory."
         )
 
     app.state.detector = PersonDetector(
