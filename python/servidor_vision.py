@@ -1,51 +1,106 @@
-"""Servidor de PRUEBA del nodo de visión (sustituye a YOLO/OpenVINO mientras se integra).
+"""Vision receiver and AgentPy coverage monitor for Unity camera frames.
 
-Recibe las imágenes de las cámaras de los drones, las muestra en una ventana por dron
-y responde a Unity con un resultado de detección vacío.
-
-Uso:
-    python servidor_vision.py
-Luego dar Play en Unity (escena Bosque). Protocolo: docs/COMUNICACION.md
+Run from ``python/`` with ``python servidor_vision.py``. Unity sends each RGB
+frame in the existing format and follows it with a VIS1 ground-visibility packet.
 """
+
+from __future__ import annotations
 
 import asyncio
 import json
+import sys
 import time
+from pathlib import Path
 
 import cv2
 import numpy as np
 import websockets
 
-PUERTO = 8766
 
-# Las ventanas de OpenCV deben actualizarse desde un solo lugar; guardamos el último
-# frame de cada dron y un bucle aparte los muestra.
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+AGENTPY_ROOT = PROJECT_ROOT / "agentpy"
+sys.path.insert(0, str(AGENTPY_ROOT))
+
+from evaluation.coverage import (  # noqa: E402
+    AREA_MAX_M,
+    AREA_MIN_M,
+    CELLS_PER_AXIS,
+    SAMPLE_COUNT,
+)
+from communication.unity_bridge import (  # noqa: E402
+    VISIBILITY_MAGIC,
+    decode_visibility_message,
+)
+from model import DroneModel  # noqa: E402
+
+
+PUERTO = 8766
+NUM_DRONES = 3
+PASO_SIMULACION_S = 0.25
+MAPA_PIXELES = 600
+COLORES_DRONES = ((255, 255, 255), (0, 255, 255), (255, 80, 255))
+COLOR_FONDO_MAPA = (45, 72, 48)
 ultimos_frames: dict[int, np.ndarray] = {}
+posiciones_drones: dict[int, tuple[float, float, float]] = {}
+encuadres_camaras: dict[
+    int, tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
+] = {}
+origenes_camaras_xz: dict[int, tuple[float, float]] = {}
+evaluador: DroneModel | None = None
+primera_mascara_recibida: asyncio.Event | None = None
 
 
 async def recibir_imagenes(websocket):
     print("Cámara de Unity conectada al nodo de visión.")
     try:
         async for mensaje in websocket:
-            if not isinstance(mensaje, bytes) or len(mensaje) < 2:
+            if not isinstance(mensaje, bytes):
+                continue
+
+            if mensaje.startswith(VISIBILITY_MAGIC):
+                try:
+                    observation = decode_visibility_message(mensaje)
+                    if evaluador is None:
+                        continue
+                    evaluador.queue_camera_observation(
+                        observation.camera_id,
+                        observation.position,
+                        observation.packed_mask,
+                    )
+                    if not evaluador._live_started:
+                        evaluador.start_live()
+                    if primera_mascara_recibida is not None:
+                        primera_mascara_recibida.set()
+                    posiciones_drones[observation.camera_id] = observation.position
+                    origenes_camaras_xz[observation.camera_id] = (
+                        observation.camera_position_xz
+                        if observation.camera_position_xz is not None
+                        else (observation.position[0], observation.position[2])
+                    )
+                    if observation.view_footprint_xz is None:
+                        encuadres_camaras.pop(observation.camera_id, None)
+                    else:
+                        encuadres_camaras[observation.camera_id] = observation.view_footprint_xz
+                except (ValueError, IndexError) as error:
+                    print(f"Máscara de visibilidad inválida: {error}")
+                continue
+
+            if len(mensaje) < 2:
                 continue
 
             t_inicio = time.perf_counter()
-
-            # [byte 0 = id del dron][resto = JPG]
-            id_dron = mensaje[0]
-            frame = cv2.imdecode(np.frombuffer(mensaje[1:], dtype=np.uint8), cv2.IMREAD_COLOR)
+            camera_id = mensaje[0]
+            frame = cv2.imdecode(
+                np.frombuffer(mensaje[1:], dtype=np.uint8), cv2.IMREAD_COLOR
+            )
             if frame is None:
                 continue
 
-            alto, ancho, _ = frame.shape
-            cv2.putText(frame, f"Dron {id_dron} | {ancho}x{alto}", (15, 35),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 255, 0), 2)
-            ultimos_frames[id_dron] = frame
+            alto, ancho = frame.shape[:2]
+            ultimos_frames[camera_id] = frame
 
-            # Aquí iría la inferencia de YOLO/OpenVINO.
             respuesta = {
-                "id_dron": id_dron,
+                "id_dron": camera_id,
                 "detectado": False,
                 "clase": "ninguna",
                 "confianza": 0.0,
@@ -56,21 +111,279 @@ async def recibir_imagenes(websocket):
         print("Cámara de Unity desconectada.")
 
 
+def coordenada_a_mapa(x: float, z: float) -> tuple[int, int] | None:
+    if not (AREA_MIN_M <= x <= AREA_MAX_M and AREA_MIN_M <= z <= AREA_MAX_M):
+        return None
+
+    return coordenada_a_mapa_sin_limites(x, z)
+
+
+def coordenada_a_mapa_sin_limites(x: float, z: float) -> tuple[int, int]:
+    pixeles_por_metro = (MAPA_PIXELES - 1) / (AREA_MAX_M - AREA_MIN_M)
+    px = round((x - AREA_MIN_M) * pixeles_por_metro)
+    py = round((AREA_MAX_M - z) * pixeles_por_metro)
+    return int(px), int(py)
+
+
+def dibujar_linea_recortada(
+    mapa: np.ndarray,
+    inicio: tuple[int, int],
+    fin: tuple[int, int],
+    color: tuple[int, int, int],
+) -> None:
+    visible, punto_inicial, punto_final = cv2.clipLine(
+        (0, 0, MAPA_PIXELES, MAPA_PIXELES), inicio, fin
+    )
+    if visible:
+        cv2.line(mapa, punto_inicial, punto_final, (12, 18, 14), 4, cv2.LINE_AA)
+        cv2.line(mapa, punto_inicial, punto_final, color, 1, cv2.LINE_AA)
+
+
+def dibujar_drones(mapa: np.ndarray) -> None:
+    for camera_id, posicion in sorted(posiciones_drones.items()):
+        punto = coordenada_a_mapa(posicion[0], posicion[2])
+        if punto is None:
+            continue
+
+        px, py = punto
+        color = COLORES_DRONES[(camera_id - 1) % len(COLORES_DRONES)]
+        origen_xz = origenes_camaras_xz.get(
+            camera_id, (posicion[0], posicion[2])
+        )
+        origen = coordenada_a_mapa_sin_limites(*origen_xz)
+        encuadre = encuadres_camaras.get(camera_id)
+        if encuadre is not None:
+            borde_izquierdo, _, borde_derecho = encuadre
+            punto_izquierdo = coordenada_a_mapa_sin_limites(*borde_izquierdo)
+            punto_derecho = coordenada_a_mapa_sin_limites(*borde_derecho)
+            for destino in (punto_izquierdo, punto_derecho):
+                dibujar_linea_recortada(mapa, origen, destino, color)
+
+        cv2.circle(mapa, (px, py), 10, (12, 18, 14), -1, cv2.LINE_AA)
+        cv2.circle(mapa, (px, py), 8, (245, 248, 242), 1, cv2.LINE_AA)
+        cv2.circle(mapa, (px, py), 5, color, -1, cv2.LINE_AA)
+        etiqueta = f"D{camera_id}"
+        cv2.putText(mapa, etiqueta, (px + 9, py - 8), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.42, (8, 12, 10), 3, cv2.LINE_AA)
+        cv2.putText(mapa, etiqueta, (px + 9, py - 8), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.42, color, 1, cv2.LINE_AA)
+
+
+def imagen_cobertura():
+    if evaluador is None or not hasattr(evaluador, "coverage"):
+        fracciones = np.zeros((CELLS_PER_AXIS, CELLS_PER_AXIS), dtype=np.float32)
+        porcentaje = 0.0
+        muestras_cubiertas = 0
+    else:
+        fracciones = evaluador.coverage.cell_fractions
+        porcentaje = evaluador.coverage_pct
+        muestras_cubiertas = evaluador.coverage.observed_samples
+
+    # +Z queda arriba. Cada celda conserva sus límites y su fracción medida.
+    intensidad = cv2.resize(
+        np.flipud(fracciones),
+        (MAPA_PIXELES, MAPA_PIXELES),
+        interpolation=cv2.INTER_NEAREST,
+    )
+    calor = cv2.applyColorMap(
+        np.uint8(np.clip(intensidad * 255.0, 0, 255)), cv2.COLORMAP_TURBO
+    )
+
+    mapa = np.full(
+        (MAPA_PIXELES, MAPA_PIXELES, 3), COLOR_FONDO_MAPA, dtype=np.uint8
+    ).astype(np.float32)
+    alpha = np.clip(0.08 + intensidad * 0.40, 0.0, 0.50)
+    alpha[intensidad < 0.008] = 0.0
+    mapa = mapa * (1.0 - alpha[:, :, None]) + calor.astype(np.float32) * alpha[:, :, None]
+    mapa = np.uint8(np.clip(mapa, 0, 255))
+
+    # Retícula tenue cada 50 m para orientar la lectura sin tapar el terreno.
+    reticula = mapa.copy()
+    for posicion in range(0, MAPA_PIXELES + 1, MAPA_PIXELES // 4):
+        cv2.line(reticula, (posicion, 0), (posicion, MAPA_PIXELES - 1), (202, 214, 196), 1)
+        cv2.line(reticula, (0, posicion), (MAPA_PIXELES - 1, posicion), (202, 214, 196), 1)
+    mapa = cv2.addWeighted(mapa, 0.90, reticula, 0.10, 0)
+    dibujar_drones(mapa)
+
+    lienzo = np.full((690, 860, 3), (20, 29, 23), dtype=np.uint8)
+    lienzo[42 : 42 + MAPA_PIXELES, 20 : 20 + MAPA_PIXELES] = mapa
+    cv2.rectangle(
+        lienzo,
+        (19, 41),
+        (20 + MAPA_PIXELES, 42 + MAPA_PIXELES),
+        (188, 205, 186),
+        1,
+    )
+    cv2.line(lienzo, (638, 48), (638, 642), (62, 78, 65), 1, cv2.LINE_AA)
+
+    # Panel lateral: cobertura total, escala por celda e identificadores de drones.
+    cv2.rectangle(lienzo, (648, 48), (847, 171), (29, 43, 34), -1)
+    cv2.rectangle(lienzo, (648, 48), (847, 171), (61, 79, 64), 1)
+    cv2.putText(
+        lienzo,
+        "COBERTURA TOTAL",
+        (660, 70),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.40,
+        (199, 216, 201),
+        1,
+        cv2.LINE_AA,
+    )
+    cv2.putText(
+        lienzo,
+        f"{porcentaje:.1f}%",
+        (658, 116),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.92,
+        (241, 246, 236),
+        2,
+        cv2.LINE_AA,
+    )
+    cv2.putText(
+        lienzo,
+        f"{muestras_cubiertas:,} / {SAMPLE_COUNT:,} muestras".replace(",", " "),
+        (660, 147),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.34,
+        (190, 205, 190),
+        1,
+        cv2.LINE_AA,
+    )
+    cv2.line(lienzo, (648, 183), (847, 183), (61, 79, 64), 1, cv2.LINE_AA)
+    cv2.putText(
+        lienzo,
+        "COBERTURA POR CELDA",
+        (648, 205),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.37,
+        (205, 218, 202),
+        1,
+        cv2.LINE_AA,
+    )
+    barra = np.linspace(255, 0, 185, dtype=np.uint8).reshape(185, 1)
+    barra = cv2.applyColorMap(barra, cv2.COLORMAP_TURBO)
+    barra = cv2.resize(barra, (18, 185), interpolation=cv2.INTER_NEAREST)
+    lienzo[216:401, 658:676] = barra
+    cv2.putText(lienzo, "100%", (684, 228), cv2.FONT_HERSHEY_SIMPLEX, 0.36,
+                (225, 235, 222), 1, cv2.LINE_AA)
+    cv2.putText(lienzo, "50%", (684, 306), cv2.FONT_HERSHEY_SIMPLEX, 0.36,
+                (225, 235, 222), 1, cv2.LINE_AA)
+    cv2.putText(lienzo, "0%", (684, 400), cv2.FONT_HERSHEY_SIMPLEX, 0.36,
+                (225, 235, 222), 1, cv2.LINE_AA)
+    cv2.line(lienzo, (648, 418), (847, 418), (61, 79, 64), 1, cv2.LINE_AA)
+    cv2.putText(lienzo, "DRONES", (648, 440), cv2.FONT_HERSHEY_SIMPLEX, 0.38,
+                (205, 218, 202), 1, cv2.LINE_AA)
+    for indice, camera_id in enumerate(range(1, NUM_DRONES + 1)):
+        y = 466 + indice * 23
+        color = COLORES_DRONES[(camera_id - 1) % len(COLORES_DRONES)]
+        cv2.circle(lienzo, (657, y - 4), 5, (12, 18, 14), -1, cv2.LINE_AA)
+        cv2.circle(lienzo, (657, y - 4), 3, color, -1, cv2.LINE_AA)
+        cv2.putText(lienzo, f"D{camera_id}", (670, y), cv2.FONT_HERSHEY_SIMPLEX, 0.36,
+                    color, 1, cv2.LINE_AA)
+
+    cv2.line(lienzo, (648, 535), (847, 535), (61, 79, 64), 1, cv2.LINE_AA)
+    cv2.line(lienzo, (650, 562), (669, 562), (12, 18, 14), 4, cv2.LINE_AA)
+    cv2.line(lienzo, (650, 562), (669, 562), (238, 245, 236), 1, cv2.LINE_AA)
+    cv2.putText(lienzo, "Límites laterales", (679, 567), cv2.FONT_HERSHEY_SIMPLEX, 0.32,
+                (218, 230, 216), 1, cv2.LINE_AA)
+
+    cv2.putText(
+        lienzo,
+        "X: -100 a +100 m    |    Z: +100 arriba    |    Cada celda: 5 x 5 m",
+        (20, 672),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.43,
+        (198, 212, 196),
+        1,
+        cv2.LINE_AA,
+    )
+    return lienzo
+
+
 async def mostrar_ventanas():
     while True:
-        for id_dron, frame in list(ultimos_frames.items()):
-            cv2.imshow(f"Dron {id_dron}", frame)
+        for camera_id, frame in list(ultimos_frames.items()):
+            vista = frame.copy()
+            alto, ancho = vista.shape[:2]
+            cv2.putText(
+                vista,
+                f"Dron {camera_id} | {ancho}x{alto}",
+                (15, 35),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.75,
+                (0, 255, 0),
+                2,
+                cv2.LINE_AA,
+            )
+            cv2.imshow(f"Dron {camera_id}", vista)
+
+        cv2.imshow("Mapa de calor", imagen_cobertura())
         cv2.waitKey(1)
         await asyncio.sleep(0.03)
 
 
+async def registrar_pasos():
+    if primera_mascara_recibida is None:
+        return
+    await primera_mascara_recibida.wait()
+    while True:
+        await asyncio.sleep(PASO_SIMULACION_S)
+        if evaluador is None or not evaluador._live_started or not evaluador.running:
+            continue
+
+        evaluador.sim_step()
+        print(
+            f"[AgentPy t={evaluador.t}] cobertura={evaluador.coverage_pct:.2f}% "
+            f"distancia={evaluador.distance_total_m:.2f} m "
+            f"tiempo={evaluador.elapsed_sim_s:.1f} s"
+        )
+
+
+def guardar_resultados():
+    if evaluador is None or not evaluador._live_started:
+        return
+
+    output = evaluador.finish_live()
+    if output is None or "variables" not in output:
+        return
+
+    results_dir = PROJECT_ROOT / "agentpy" / "results"
+    results_dir.mkdir(parents=True, exist_ok=True)
+    model_df = output["variables"].get(evaluador.type)
+    if model_df is not None:
+        model_df.to_csv(results_dir / "coverage_metrics.csv")
+    drone_df = output["variables"].get("DroneAgent")
+    if drone_df is not None:
+        drone_df.to_csv(results_dir / "drone_metrics.csv")
+    print(f"Resultados AgentPy guardados en {results_dir}")
+
+
 async def main():
-    # max_size=None: una imagen puede pasar del límite por defecto de 1 MB
-    async with websockets.serve(recibir_imagenes, "localhost", PUERTO, max_size=None):
+    global evaluador, primera_mascara_recibida
+    evaluador = DroneModel(
+        {
+            "num_drones": NUM_DRONES,
+            "initial_positions": [(0.0, 30.0, 0.0)] * NUM_DRONES,
+            "step_duration_s": PASO_SIMULACION_S,
+        }
+    )
+    primera_mascara_recibida = asyncio.Event()
+
+    async with websockets.serve(
+        recibir_imagenes, "localhost", PUERTO, max_size=None
+    ):
         print(f"Servidor de visión activo en ws://localhost:{PUERTO}")
+        print("Se abrirán las vistas de cámara y el mapa de cobertura acumulada.")
+        tasks = [
+            asyncio.create_task(mostrar_ventanas()),
+            asyncio.create_task(registrar_pasos()),
+        ]
         try:
-            await mostrar_ventanas()
+            await asyncio.gather(*tasks)
         finally:
+            for task in tasks:
+                task.cancel()
+            guardar_resultados()
             cv2.destroyAllWindows()
 
 

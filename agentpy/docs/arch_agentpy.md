@@ -2,32 +2,29 @@
 
 ## 1. Estructura del proyecto
 
-La simulación con AgentPy estará dentro de `python/`, separada de los servidores actuales.
+La integración actual de AgentPy vive en `agentpy/`. El servidor de enjambre de `python/servidor_enjambre.py` sigue siendo un simulador de prueba independiente; todavía no publica el estado producido por AgentPy.
 
 ```text
 agentpy/
     ├── main.py
     ├── model.py
-    │
     ├── agents/
     │   ├── __init__.py
     │   └── drone_agent.py
-    │
     ├── navigation/
-    │   ├── __init__.py
     │   ├── movement.py
     │   ├── exploration.py
-    │   └── boids.py
-    │
+    │   └── biods.py
     ├── evaluation/
-    │   ├── __init__.py
     │   ├── coverage.py
     │   └── metrics.py
-    │
-    └── communication/
-        ├── __init__.py
-        └── unity_bridge.py
+    ├── communication/
+    │   └── unity_bridge.py
+    └── docs/
+        └── arch_agentpy.md
 ```
+
+Los módulos de `navigation/`, `evaluation/` y `communication/` usan paquetes implícitos de Python; por eso esas carpetas no tienen `__init__.py`.
 
 ## 2. Archivos y responsabilidades
 
@@ -37,17 +34,17 @@ agentpy/
 |---|---|
 | `main.py` | Configura los parámetros e inicia la simulación. |
 | `model.py` | Crea los drones y controla los pasos de simulación. |
-| `drone_agent.py` | Define las propiedades de cada dron y su comportamiento individual. |
+| `drone_agent.py` | Define las propiedades de cada dron. `agent_method()` todavía no implementa movimiento. |
 
 ### Navegación (`navigation/`)
 
-Aquí estarán los algoritmos que controlan el movimiento y la coordinación del enjambre.
+Esta carpeta aún contiene marcadores sin algoritmos implementados. Los archivos existentes son:
 
 | Archivo | Función |
 |---|---|
-| `movement.py` | Calcula velocidades y actualiza posiciones. |
-| `exploration.py` | Distribuye y organiza la exploración del terreno. |
-| `boids.py` | Implementa separación, alineación y cohesión entre drones. |
+| `movement.py` | Pendiente: calcular velocidades y actualizar posiciones. |
+| `exploration.py` | Pendiente: distribuir la exploración del terreno. |
+| `biods.py` | Marcador actual; todavía no hay implementación de Boids. |
 
 ### Evaluación (`evaluation/`)
 
@@ -55,30 +52,33 @@ Aquí se analizará qué tan bien están explorando los drones el bosque.
 
 | Archivo | Función |
 |---|---|
-| `coverage.py` | Divide el terreno en una cuadrícula y registra las zonas exploradas. |
-| `metrics.py` | Calcula cobertura, distancia recorrida y tiempo de exploración. |
+| `coverage.py` | Acumula muestras de 1 m² visibles según el encuadre y los colliders; las agrupa en celdas de 5 × 5 m. |
+| `metrics.py` | Calcula cobertura acumulada, área visible por dron, distancia recorrida y tiempo simulado. |
 
 ### Comunicación (`communication/`)
 
 | Archivo | Función |
 |---|---|
-| `unity_bridge.py` | Envía las posiciones y estados de los drones a Unity mediante WebSocket. |
+| `unity_bridge.py` | Decodifica los mensajes de máscara `VIS1` de Unity; no publica estados del enjambre. |
 
 ---
 
 ## 3. Agentes
 
-Cada dron será un agente independiente mediante la clase `DroneAgent`, que heredará de `ap.Agent`.
+Cada dron se representa con un agente independiente mediante `DroneAgent`, que hereda de `ap.Agent`.
 
 Cada agente tendrá las siguientes propiedades:
 
 | Propiedad | Descripción |
 |---|---|
 | `drone_id` | Identificador único. |
+| `camera_id` | ID numérico que vincula el agente con los mensajes de Unity. |
 | `position` | Posición actual (X, Y, Z). |
 | `velocity` | Velocidad en los tres ejes. |
 | `state` | Estado actual del dron. |
 | `target` | Objetivo al que se dirige. |
+| `distance_traveled_m` | Distancia acumulada desde las posiciones recibidas. |
+| `visible_area_m2` | Área visible en la captura más reciente. |
 
 Las posiciones y velocidades se manejarán mediante tuplas:
 
@@ -93,101 +93,46 @@ Las posiciones iniciales se recibirán mediante los parámetros de la simulació
 
 ## 4. Funcionamiento de la simulación
 
-`model.py` será el encargado de administrar el enjambre. Sus funciones principales serán:
+El modelo actual crea los agentes desde `num_drones`, asigna sus posiciones iniciales y administra las observaciones de cámara y las métricas. El movimiento, la coordinación y la publicación del estado del enjambre desde AgentPy siguen pendientes.
 
-1. Crear los drones según la cantidad indicada.
-2. Asignar sus posiciones y propiedades iniciales.
-3. Ejecutar los comportamientos de los agentes.
-4. Actualizar sus posiciones y estados.
-5. Proporcionar la información necesaria para evaluar la exploración y comunicarse con Unity.
+### Flujo implementado
 
-Cada paso de simulación seguirá este orden:
+1. Al recibir la primera máscara `VIS1`, iniciar AgentPy y crear los agentes configurados.
+2. Validar y encolar las posiciones XYZ y máscaras recibidas de Unity.
+3. En cada paso, incorporar las observaciones pendientes y registrar cobertura, distancia y tiempo.
+4. En el modo en vivo, avanzar el reloj de AgentPy cada 0.25 s. Las posiciones vienen de las cámaras de Unity; AgentPy aún no mueve los drones ni transmite estados al puerto 8767.
 
-1. Obtener las posiciones y estados actuales.
-2. Calcular los movimientos de los drones.
-3. Aplicar los algoritmos de navegación y coordinación.
-4. Actualizar las posiciones.
-5. Registrar la cobertura del terreno.
-6. Actualizar las métricas.
-7. Enviar el estado de los drones a Unity.
+En `agentpy/main.py`, la corrida batch solo comprueba el ciclo de AgentPy con posiciones iniciales fijas; no recibe máscaras ni calcula movimiento.
 
-La evaluación utilizará las posiciones después de actualizar el movimiento.
+## 5. Evaluación basada en visibilidad
 
-## 5. Evaluación de cobertura
+El área de búsqueda se mantiene en 200 × 200 m, de X/Z = -100 a 100. Unity divide el terreno en muestras de 1 × 1 m para la evaluación; el mapa visible agrupa cada bloque de 5 × 5 muestras en una celda de 5 × 5 m.
 
-El terreno se representará mediante una cuadrícula bidimensional sobre los ejes X y Z.
+En cada captura, `CamaraWebSocket` usa la posición, orientación y campo de visión de la cámara para generar una máscara de muestras visibles del terreno. La oclusión se aproxima con los colliders habilitados en Unity; no se calcula a partir de la imagen ni representa necesariamente el follaje que no tenga collider.
 
-Por ejemplo, si el área de búsqueda mide 200 × 200 metros y cada celda mide 5 × 5 metros, tendremos:
+Unity envía a Python una máscara por dron. El receptor de visión entrega la máscara al modelo AgentPy; este acumula la unión de muestras observadas durante la corrida. Las áreas vistas por varios drones no se cuentan dos veces.
 
-\[
-40 \times 40 = 1600 \text{ celdas}
-\]
+### Métricas y salida
 
-Cada celda indicará si esa zona ya fue explorada.
+- `coverage_pct`: muestras únicas observadas divididas entre las 40 000 muestras del terreno.
+- `visible_area_m2`: área visible en la captura más reciente de cada dron.
+- `distance_traveled_m`: suma de distancias XYZ entre posiciones recibidas de ese dron.
+- `distance_total_m`: suma de las distancias acumuladas del enjambre.
+- `elapsed_sim_s`: número de paso multiplicado por la duración configurada (1 s por defecto).
 
-### Cálculo de cobertura
+AgentPy registra estas variables por paso. En el servidor en vivo, Unity envía capturas cada 0.5 s y AgentPy integra las máscaras cada 0.25 s; la simulación batch conserva un paso configurable de 1 s por defecto. La primera máscara inicia la corrida en `t=0`.
 
-Inicialmente, se utilizará un radio de cobertura configurable alrededor de cada dron. Una celda se marcará como explorada cuando su centro se encuentre dentro de ese radio.
-
-\[
-d = \sqrt{(x_c-x_d)^2+(z_c-z_d)^2}
-\]
-
-Donde:
-
-- \(x_c,z_c\): centro de la celda.
-- \(x_d,z_d\): posición del dron.
-- \(d\): distancia entre ambos puntos.
-
-Si \(d \leq R\), la celda se considera explorada.
-
-Esta primera versión no considera obstáculos visuales ni el campo de visión real de la cámara.
-
-### Métricas
-
-Se calcularán tres métricas principales:
-
-**Porcentaje de cobertura**
-
-\[
-C = \frac{\text{Celdas exploradas}}{\text{Celdas totales}}\times100
-\]
-
-**Distancia recorrida**
-
-Se sumará la distancia entre las posiciones consecutivas de cada dron.
-
-\[
-D_i = \sum_{t=1}^{n-1}\|p_{t+1}-p_t\|
-\]
-
-**Tiempo de exploración**
-
-Se calculará a partir de los pasos de simulación y su duración.
-
-### Conexión con navegación
-
-El módulo de evaluación recibirá las posiciones de los drones en cada paso.
-
-La función inicial será:
-
-```python
-def update_coverage(drones, coverage_grid):
-    pass
-```
-
-Esta función actualizará las celdas exploradas utilizando las posiciones de los agentes. No modificará sus movimientos ni sus estados.
+El mapa acumulado de OpenCV muestra cada celda de 5 × 5 m con intensidad proporcional a la fracción de sus 25 muestras de 1 m ya observadas, sin suavizado entre celdas. `servidor_vision.py` conserva las ventanas de imagen individuales y guarda las tablas AgentPy al cerrarse. El fondo uniforme no representa la distribución de los árboles.
 
 ## 6. Comunicación con Unity
 
-La comunicación se realizará mediante WebSocket, siguiendo el formato definido en `docs/COMUNICACION.md`.
+La comunicación se realizará mediante WebSocket, siguiendo el formato definido en `docs/COMUNICACION.md`. El canal de cámara conserva el JPEG y agrega un mensaje `VIS1` con la pose, tres puntos del contorno proyectados al terreno y una máscara binaria de 200 × 200 muestras visibles.
 
-Se enviarán:
+El flujo actual es:
 
-- Identificador del dron.
-- Posición XYZ.
-- Estado actual.
-- Enlaces de comunicación entre drones.
+- Unity envía por el puerto 8766 un JPEG y un mensaje `VIS1` por captura.
+- `servidor_vision.py` pasa las máscaras y posiciones a AgentPy y devuelve el JSON placeholder de detección.
+- `servidor_enjambre.py` publica por el puerto 8767 las posiciones, estados y enlaces de prueba que consume Unity. AgentPy todavía no produce esos mensajes.
 
 El formato deberá ser compatible con el servidor de prueba `servidor_enjambre.py`.
 
@@ -228,10 +173,10 @@ drones = [
 ]
 ```
 
-Cuando esté implementado `DroneAgent`, se sustituirán estos datos por las posiciones de los agentes de AgentPy.
+Cuando se implementen los comportamientos de movimiento, estas posiciones fijas podrán sustituirse por las posiciones calculadas por AgentPy.
 
 
-## 7. Resultado esperado
+## 7. Objetivo pendiente
 
 Al finalizar, AgentPy permitirá:
 

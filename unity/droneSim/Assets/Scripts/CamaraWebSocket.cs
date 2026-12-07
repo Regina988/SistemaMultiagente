@@ -5,16 +5,22 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 /// <summary>
-/// Captura la cámara del dron cada cierto tiempo y manda la imagen al nodo de visión (YOLO)
-/// por WebSocket. Cada mensaje binario es: [1 byte id del dron][bytes del JPG].
-/// Python responde con un JSON (resultado de la detección).
-/// Va en la raíz del prefab Dron; el id lo asigna ManagerEnjambre al crear el dron.
-/// Ver docs/COMUNICACION.md
+/// Captures the drone camera and sends its image and visible-ground mask to Python.
 /// </summary>
 public class CamaraWebSocket : MonoBehaviour
 {
+    private const int FasesCaptura = 3;
+    private const int MuestrasPorLado = 200;
+    private const int BytesMascara = MuestrasPorLado * MuestrasPorLado / 8;
+    private const int CabeceraMascara = 57;
+    private const float MinimoTerreno = -100f;
+    private const float SeparacionMuestra = 1f;
+    private static readonly byte[] MarcaMascara = { (byte)'V', (byte)'I', (byte)'S', (byte)'1' };
+
     [Header("Identificación y red")]
     [Tooltip("1..255. ManagerEnjambre lo asigna a partir del id del dron (MAV_3 → 3).")]
     public byte idDron = 1;
@@ -27,7 +33,7 @@ public class CamaraWebSocket : MonoBehaviour
     public int alto = 720;
 
     [Range(0.1f, 2f)]
-    public float intervaloCaptura = 0.5f; // 2 imágenes por segundo por dron
+    public float intervaloCaptura = 0.5f;
 
     [Range(10, 100)]
     public int calidadJPG = 75;
@@ -39,8 +45,12 @@ public class CamaraWebSocket : MonoBehaviour
     private CancellationTokenSource cts;
     private RenderTexture renderTexture;
     private Texture2D texturaTemporal;
+    private UniversalRenderPipeline.SingleCameraRequest solicitudRender;
+    private Terrain terreno;
+    private TerrainCollider terrenoCollider;
+    private Vector3[] puntosMuestreoTerreno;
     private readonly ConcurrentQueue<string> respuestasVision = new ConcurrentQueue<string>();
-    private float temporizador;
+    private float siguienteTiempoCaptura;
     private bool enviando;
 
     private async void Start()
@@ -53,20 +63,35 @@ public class CamaraWebSocket : MonoBehaviour
             return;
         }
 
-        // La cámara solo renderiza cuando tomamos una foto (ahorra GPU con varios drones).
+        terreno = Terrain.activeTerrain;
+        if (terreno != null) terrenoCollider = terreno.GetComponent<TerrainCollider>();
+        if (terreno != null) puntosMuestreoTerreno = CrearPuntosMuestreoTerreno();
+        UniversalAdditionalCameraData datosCamara =
+            camaraDron.GetComponent<UniversalAdditionalCameraData>();
+        if (datosCamara == null)
+            datosCamara = camaraDron.gameObject.AddComponent<UniversalAdditionalCameraData>();
+        datosCamara.renderType = CameraRenderType.Base;
+
         renderTexture = new RenderTexture(ancho, alto, 24) { name = $"RT_{name}" };
+        renderTexture.Create();
         camaraDron.targetTexture = renderTexture;
+        solicitudRender = new UniversalRenderPipeline.SingleCameraRequest
+        {
+            destination = renderTexture
+        };
         camaraDron.enabled = false;
         texturaTemporal = new Texture2D(ancho, alto, TextureFormat.RGB24, false);
-
-        // Desfase aleatorio para que no todos los drones capturen en el mismo frame.
-        temporizador = UnityEngine.Random.Range(0f, intervaloCaptura);
 
         ws = new ClientWebSocket();
         cts = new CancellationTokenSource();
         try
         {
             await ws.ConnectAsync(new Uri(urlServidorVision), cts.Token);
+            float periodo = Mathf.Max(intervaloCaptura, 0.1f);
+            float faseCaptura =
+                Mathf.Repeat(idDron - 1f, FasesCaptura) * periodo / FasesCaptura;
+            float tiempoEnFase = Mathf.Repeat(Time.time - faseCaptura, periodo);
+            siguienteTiempoCaptura = Time.time + periodo - tiempoEnFase;
             Debug.Log($"Cámara de {name} (id {idDron}) conectada a {urlServidorVision}");
             _ = EscucharRespuestas();
         }
@@ -83,44 +108,205 @@ public class CamaraWebSocket : MonoBehaviour
 
         if (ws == null || ws.State != WebSocketState.Open || enviando) return;
 
-        temporizador += Time.deltaTime;
-        if (temporizador >= intervaloCaptura)
+        if (Time.time < siguienteTiempoCaptura) return;
+
+        float periodo = Mathf.Max(intervaloCaptura, 0.1f);
+        do
         {
-            temporizador = 0f;
-            CapturarYEnviar();
-        }
+            siguienteTiempoCaptura += periodo;
+        } while (siguienteTiempoCaptura <= Time.time);
+
+        CapturarYEnviar();
     }
 
     private async void CapturarYEnviar()
     {
         enviando = true;
+        RenderTexture anterior = RenderTexture.active;
         try
         {
-            // 1. Renderizar la cámara a la RenderTexture y copiar los píxeles a la CPU.
-            camaraDron.Render();
-            RenderTexture anterior = RenderTexture.active;
+            Vector3 posicionDron = transform.position;
+            Vector3 posicionCamara = camaraDron.transform.position;
+            Vector3 avanceCamara = camaraDron.transform.forward;
+            Vector2 rumboCamara = new Vector2(avanceCamara.x, avanceCamara.z);
+            if (rumboCamara.sqrMagnitude < 0.0001f)
+            {
+                Vector3 avanceDron = transform.forward;
+                rumboCamara = new Vector2(avanceDron.x, avanceDron.z);
+            }
+            if (rumboCamara.sqrMagnitude > 0.0001f)
+                rumboCamara.Normalize();
+
+            Vector2 bordeIzquierdo = ProyectarVistaAlTerreno(0f, 0.5f);
+            Vector2 centroVista = ProyectarVistaAlTerreno(0.5f, 0.5f);
+            Vector2 bordeDerecho = ProyectarVistaAlTerreno(1f, 0.5f);
+
+            if (!RenderPipeline.SupportsRenderRequest(camaraDron, solicitudRender))
+                throw new InvalidOperationException(
+                    $"La canalización activa no admite render requests para {camaraDron.name}."
+                );
+            RenderPipeline.SubmitRenderRequest(camaraDron, solicitudRender);
+
             RenderTexture.active = renderTexture;
             texturaTemporal.ReadPixels(new Rect(0, 0, ancho, alto), 0, 0);
-            texturaTemporal.Apply();
-            RenderTexture.active = anterior;
+            texturaTemporal.Apply(false, false);
 
-            // 2. Comprimir a JPG y anteponer el id: [idDron, ...jpg]
+            byte[] mascara = terreno != null ? CrearMascaraVisibilidad() : null;
+            byte[] paqueteMascara = mascara != null
+                ? CrearPaqueteMascara(
+                    mascara,
+                    posicionDron,
+                    posicionCamara,
+                    rumboCamara,
+                    bordeIzquierdo,
+                    centroVista,
+                    bordeDerecho
+                )
+                : null;
+
             byte[] jpg = texturaTemporal.EncodeToJPG(calidadJPG);
-            byte[] paquete = new byte[jpg.Length + 1];
-            paquete[0] = idDron;
-            Buffer.BlockCopy(jpg, 0, paquete, 1, jpg.Length);
+            byte[] paqueteImagen = new byte[jpg.Length + 1];
+            paqueteImagen[0] = idDron;
+            Buffer.BlockCopy(jpg, 0, paqueteImagen, 1, jpg.Length);
+            await ws.SendAsync(
+                new ArraySegment<byte>(paqueteImagen),
+                WebSocketMessageType.Binary,
+                true,
+                cts.Token);
 
-            // 3. Enviar como mensaje binario.
-            await ws.SendAsync(new ArraySegment<byte>(paquete), WebSocketMessageType.Binary, true, cts.Token);
+            if (paqueteMascara != null)
+            {
+                await ws.SendAsync(
+                    new ArraySegment<byte>(paqueteMascara),
+                    WebSocketMessageType.Binary,
+                    true,
+                    cts.Token);
+            }
         }
         catch (Exception e)
         {
-            Debug.LogWarning($"Cámara de {name}: error enviando imagen: {e.Message}");
+            if (this == null || cts == null || cts.IsCancellationRequested) return;
+            Debug.LogWarning($"Cámara del dron {idDron}: error capturando o enviando imagen: {e.Message}");
         }
         finally
         {
+            RenderTexture.active = anterior;
             enviando = false;
         }
+    }
+    private byte[] CrearMascaraVisibilidad()
+    {
+        var mascaraEncuadre = new byte[BytesMascara];
+        for (int indice = 0; indice < puntosMuestreoTerreno.Length; indice++)
+        {
+            Vector3 viewport = camaraDron.WorldToViewportPoint(puntosMuestreoTerreno[indice]);
+            if (viewport.z < camaraDron.nearClipPlane || viewport.z > camaraDron.farClipPlane ||
+                viewport.x < 0f || viewport.x > 1f || viewport.y < 0f || viewport.y > 1f)
+                continue;
+
+            mascaraEncuadre[indice >> 3] |= (byte)(1 << (indice & 7));
+        }
+
+        var mascaraVisible = new byte[BytesMascara];
+        CrearMascaraVisibilidadPorRaycast(mascaraVisible, mascaraEncuadre);
+        return mascaraVisible;
+    }
+
+    private Vector3[] CrearPuntosMuestreoTerreno()
+    {
+        var puntos = new Vector3[MuestrasPorLado * MuestrasPorLado];
+        for (int iz = 0; iz < MuestrasPorLado; iz++)
+        {
+            float z = MinimoTerreno + (iz + 0.5f) * SeparacionMuestra;
+            for (int ix = 0; ix < MuestrasPorLado; ix++)
+            {
+                float x = MinimoTerreno + (ix + 0.5f) * SeparacionMuestra;
+                var punto = new Vector3(x, 0f, z);
+                punto.y = terreno.SampleHeight(punto) + terreno.transform.position.y;
+                puntos[iz * MuestrasPorLado + ix] = punto;
+            }
+        }
+
+        return puntos;
+    }
+
+    private int CrearMascaraVisibilidadPorRaycast(byte[] mascara, byte[] mascaraEncuadre)
+    {
+        const float margenSueloM = 0.75f;
+        Vector3 origen = camaraDron.transform.position;
+        int muestrasVisibles = 0;
+
+        for (int indice = 0; indice < puntosMuestreoTerreno.Length; indice++)
+        {
+            if ((mascaraEncuadre[indice >> 3] & (1 << (indice & 7))) == 0)
+                continue;
+
+            Vector3 haciaSuelo = puntosMuestreoTerreno[indice] - origen;
+            float distancia = haciaSuelo.magnitude;
+            if (distancia <= margenSueloM ||
+                Physics.Raycast(
+                    origen,
+                    haciaSuelo / distancia,
+                    distancia - margenSueloM,
+                    Physics.DefaultRaycastLayers,
+                    QueryTriggerInteraction.Ignore
+                ))
+                continue;
+
+            mascara[indice >> 3] |= (byte)(1 << (indice & 7));
+            muestrasVisibles++;
+        }
+
+        return muestrasVisibles;
+    }
+
+    private Vector2 ProyectarVistaAlTerreno(float viewportX, float viewportY)
+    {
+        Ray rayo = camaraDron.ViewportPointToRay(new Vector3(viewportX, viewportY, 0f));
+        if (terrenoCollider != null &&
+            terrenoCollider.Raycast(rayo, out RaycastHit impacto, camaraDron.farClipPlane))
+            return new Vector2(impacto.point.x, impacto.point.z);
+
+        // Si el borde apunta fuera del terreno, Python recorta la línea al borde del mapa.
+        Vector3 puntoLejano = rayo.GetPoint(camaraDron.farClipPlane);
+        return new Vector2(puntoLejano.x, puntoLejano.z);
+    }
+
+    private byte[] CrearPaqueteMascara(
+        byte[] mascara,
+        Vector3 posicion,
+        Vector3 posicionCamara,
+        Vector2 rumboCamara,
+        Vector2 bordeIzquierdo,
+        Vector2 centroVista,
+        Vector2 bordeDerecho
+    )
+    {
+        var paquete = new byte[CabeceraMascara + mascara.Length];
+        Buffer.BlockCopy(MarcaMascara, 0, paquete, 0, MarcaMascara.Length);
+        paquete[4] = idDron;
+
+        EscribirFloatLittleEndian(paquete, 5, posicion.x);
+        EscribirFloatLittleEndian(paquete, 9, posicion.y);
+        EscribirFloatLittleEndian(paquete, 13, posicion.z);
+        EscribirFloatLittleEndian(paquete, 17, rumboCamara.x);
+        EscribirFloatLittleEndian(paquete, 21, rumboCamara.y);
+        EscribirFloatLittleEndian(paquete, 25, posicionCamara.x);
+        EscribirFloatLittleEndian(paquete, 29, posicionCamara.z);
+        EscribirFloatLittleEndian(paquete, 33, bordeIzquierdo.x);
+        EscribirFloatLittleEndian(paquete, 37, bordeIzquierdo.y);
+        EscribirFloatLittleEndian(paquete, 41, centroVista.x);
+        EscribirFloatLittleEndian(paquete, 45, centroVista.y);
+        EscribirFloatLittleEndian(paquete, 49, bordeDerecho.x);
+        EscribirFloatLittleEndian(paquete, 53, bordeDerecho.y);
+        Buffer.BlockCopy(mascara, 0, paquete, CabeceraMascara, mascara.Length);
+        return paquete;
+    }
+    private static void EscribirFloatLittleEndian(byte[] destino, int offset, float valor)
+    {
+        byte[] bytes = BitConverter.GetBytes(valor);
+        if (!BitConverter.IsLittleEndian) Array.Reverse(bytes);
+        Buffer.BlockCopy(bytes, 0, destino, offset, sizeof(float));
     }
 
     private async Task EscucharRespuestas()
@@ -162,6 +348,10 @@ public class CamaraWebSocket : MonoBehaviour
         ws?.Dispose();
 
         if (texturaTemporal != null) Destroy(texturaTemporal);
-        if (renderTexture != null) renderTexture.Release();
+        if (renderTexture != null)
+        {
+            renderTexture.Release();
+            Destroy(renderTexture);
+        }
     }
 }
