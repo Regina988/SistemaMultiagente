@@ -8,6 +8,7 @@ from collections import deque
 
 import agentpy as ap
 
+from navigation.boids import calculate_boids_velocity
 from agents.drone_agent import DroneAgent
 from navigation.movement import calculate_movement
 from evaluation.coverage import CoverageGrid, unpack_visibility_mask
@@ -105,11 +106,33 @@ class DroneModel(ap.Model):
         self.coverage_pct = 0.0
         self.distance_total_m = 0.0
         self.elapsed_sim_s = 0.0
+        self.separation_radius = float(self.p.get("separation_radius", 10.0))
+        self.neighbor_radius = float(self.p.get("neighbor_radius", 40.0))
+        self.separation_weight = float(self.p.get("separation_weight", 1.5))
+        self.alignment_weight = float(self.p.get("alignment_weight", 1.0))
+        self.cohesion_weight = float(self.p.get("cohesion_weight", 1.0))
+        if self.separation_radius <= 0:
+            raise ValueError("separation_radius must be positive")
+        if self.neighbor_radius < self.separation_radius:
+            raise ValueError("neighbor_radius must be greater than or equal to separation_radius")
+        if min(
+            self.separation_weight,
+            self.alignment_weight,
+            self.cohesion_weight) < 0:
+            raise ValueError("Boids weights cannot be negative")
 
     def step(self):
-        """Calculate and apply the next movement of every drone."""
-
         next_states = []
+        for drone in self.drones:
+            drone.desired_velocity = calculate_boids_velocity(
+                drone,
+                self.drones,
+                self.separation_radius,
+                self.neighbor_radius,
+                self.separation_weight,
+                self.alignment_weight,
+                self.cohesion_weight
+            )
 
         for drone in self.drones:
 
@@ -118,12 +141,10 @@ class DroneModel(ap.Model):
                 drone.desired_velocity,
                 self.step_duration_s
             )
-
             next_states.append(
                 (drone, new_position, new_velocity)
             )
 
-        # Apply all movement after calculating every drone's next state
         for drone, new_position, new_velocity in next_states:
 
             drone.position = new_position
