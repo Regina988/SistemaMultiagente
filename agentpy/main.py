@@ -1,0 +1,18 @@
+"""Small offline smoke run; live camera evaluation runs in servidor_vision.py."""
+
+from model import DroneModel
+
+
+parameters = {
+    "num_drones": 3,
+    "initial_positions": [
+        (0.0, 30.0, 0.0),
+        (-25.0, 30.0, 0.0),
+        (25.0, 30.0, 0.0),
+    ],
+    "step_duration_s": 1.0,
+}
+
+model = DroneModel(parameters)
+output = model.run(steps=5, display=False)
+print(output["variables"][model.type])
