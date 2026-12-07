@@ -80,3 +80,10 @@ dist/
 
 # Resultados que genera Ultralytics/YOLO al entrenar o predecir
 python/**/runs/
+
+# Resultados AgentPy generados por las corridas de cobertura
+agentpy/results/
+
+# Respaldo local que crea Unity al recuperar una escena
+unity/droneSim/Assets/_Recovery/
+unity/droneSim/Assets/_Recovery.meta

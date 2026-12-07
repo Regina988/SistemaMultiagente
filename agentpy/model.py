@@ -1,0 +1,123 @@
+"""AgentPy simulation and live camera-coverage evaluator."""
+
+from __future__ import annotations
+
+import math
+from collections import deque
+
+import agentpy as ap
+
+from agents.drone_agent import DroneAgent
+from evaluation.coverage import CoverageGrid, unpack_visibility_mask
+from evaluation.metrics import MetricsTracker
+
+
+class DroneModel(ap.Model):
+    """Accumulates Unity camera observations and records AgentPy time series."""
+
+    def __init__(self, parameters=None):
+        super().__init__(parameters)
+        self._pending_observations = deque()
+        self._live_started = False
+
+    def setup(self):
+        self.num_drones = int(self.p.num_drones)
+        if self.num_drones < 1:
+            raise ValueError("num_drones must be at least 1")
+
+        initial_positions = self.p.get("initial_positions")
+        if initial_positions is None:
+            raise ValueError("initial_positions must be provided as a simulation parameter")
+        if len(initial_positions) != self.num_drones:
+            raise ValueError("Number of positions must match number of drones")
+
+        self.drones = ap.AgentList(self, self.num_drones, DroneAgent)
+        self.drones_by_camera_id = {}
+        for camera_id, (drone, position) in enumerate(
+            zip(self.drones, initial_positions), start=1
+        ):
+            normalized_position = tuple(float(value) for value in position)
+            if len(normalized_position) != 3 or not all(
+                math.isfinite(value) for value in normalized_position
+            ):
+                raise ValueError("Each initial position must have three finite coordinates")
+            drone.camera_id = camera_id
+            drone.drone_id = f"MAV_{camera_id}"
+            drone.position = normalized_position
+            self.drones_by_camera_id[camera_id] = drone
+
+        step_duration_s = float(self.p.get("step_duration_s", 1.0))
+        self.coverage = CoverageGrid()
+        self.metrics = MetricsTracker(step_duration_s)
+        self.coverage_pct = 0.0
+        self.distance_total_m = 0.0
+        self.elapsed_sim_s = 0.0
+
+    def queue_camera_observation(self, camera_id, position, packed_mask):
+        """Queue one Unity ground-visibility mask for the next AgentPy update."""
+        camera_id = int(camera_id)
+        if camera_id < 1 or camera_id > int(self.p.num_drones):
+            raise ValueError(f"No AgentPy drone is configured for camera id {camera_id}")
+
+        normalized_position = tuple(float(value) for value in position)
+        if len(normalized_position) != 3 or not all(
+            math.isfinite(value) for value in normalized_position
+        ):
+            raise ValueError("Camera position must have three finite coordinates")
+        mask = unpack_visibility_mask(packed_mask)
+        self._pending_observations.append((camera_id, normalized_position, mask))
+
+    def start_live(self, seed=1):
+        """Start an unbounded AgentPy run after its first camera observation arrives."""
+        if self._live_started:
+            return
+        self.sim_setup(steps=math.inf, seed=seed)
+        self._live_started = True
+
+    def step(self):
+        # Agent movement is supplied by the simulation/Unity positions.
+        self.drones.step()
+
+    def update(self):
+        while self._pending_observations:
+            camera_id, position, mask = self._pending_observations.popleft()
+            drone = self.drones_by_camera_id[camera_id]
+            visible_area_m2 = self.coverage.update_visibility(camera_id, mask)
+            self.metrics.observe_camera(camera_id, position, visible_area_m2)
+            drone.position = position
+            drone.visible_area_m2 = visible_area_m2
+
+        self.coverage_pct = self.coverage.coverage_pct
+        self.distance_total_m = self.metrics.distance_total_m
+        self.elapsed_sim_s = self.metrics.elapsed_simulated_s(self.t)
+
+        for camera_id, drone in self.drones_by_camera_id.items():
+            drone.distance_traveled_m = self.metrics.distances_by_drone_m.get(
+                camera_id, 0.0
+            )
+            drone.visible_area_m2 = self.metrics.visible_area_by_drone_m2.get(
+                camera_id, 0.0
+            )
+
+        self.record(["coverage_pct", "distance_total_m", "elapsed_sim_s"])
+        for drone in self.drones:
+            drone.record(
+                ["camera_id", "distance_traveled_m", "visible_area_m2"]
+            )
+
+    def end(self):
+        if not hasattr(self, "coverage"):
+            return
+        self.report("coverage_pct", self.coverage_pct)
+        self.report("distance_total_m", self.distance_total_m)
+        self.report("elapsed_sim_s", self.elapsed_sim_s)
+
+    def finish_live(self):
+        """Stop a live run and materialize its AgentPy DataDict output."""
+        if not self._live_started:
+            return None
+        self.running = False
+        self.end()
+        self.create_output()
+        self._live_started = False
+        return self.output

@@ -1,0 +1,22 @@
+import agentpy as ap
+
+
+class DroneAgent(ap.Agent):
+    """AgentPy counterpart of one Unity drone camera."""
+
+    def setup(self):
+        self.drone_id = ""
+        self.camera_id = 0
+        self.position = (0.0, 0.0, 0.0)
+        self.velocity = (0.0, 0.0, 0.0)
+        self.state = "WAITING FOR CAMERA"
+        self.target = None
+        self.distance_traveled_m = 0.0
+        self.visible_area_m2 = 0.0
+
+    def agent_method(self):
+        # Movement remains controlled by the existing simulation source.
+        pass
+
+    def step(self):
+        self.agent_method()
