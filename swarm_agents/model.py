@@ -1,4 +1,3 @@
-
 """AgentPy simulation and live camera-coverage evaluator."""
 
 from __future__ import annotations
@@ -13,6 +12,7 @@ from agents.drone_agent import DroneAgent
 from navigation.movement import calculate_movement
 from evaluation.coverage import CoverageGrid, unpack_visibility_mask
 from evaluation.metrics import MetricsTracker
+from navigation.exploration import (assign_exploration_targets,calculate_exploration_velocity)
 
 
 class DroneModel(ap.Model):
@@ -111,6 +111,12 @@ class DroneModel(ap.Model):
         self.separation_weight = float(self.p.get("separation_weight", 1.5))
         self.alignment_weight = float(self.p.get("alignment_weight", 1.0))
         self.cohesion_weight = float(self.p.get("cohesion_weight", 1.0))
+        self.boids_weight = float(self.p.get("boids_weight", 1.0))
+        self.exploration_weight = float(self.p.get("exploration_weight", 1.5))
+        if self.boids_weight < 0 or self.exploration_weight < 0:
+            raise ValueError("Navigation weights cannot be negative")
+        if self.boids_weight == 0 and self.exploration_weight == 0:
+            raise ValueError("At least one navigation weight must be positive")
         if self.separation_radius <= 0:
             raise ValueError("separation_radius must be positive")
         if self.neighbor_radius < self.separation_radius:
@@ -122,9 +128,12 @@ class DroneModel(ap.Model):
             raise ValueError("Boids weights cannot be negative")
 
     def step(self):
+        # Assign exploration targets using the current coverage grid.
+        assign_exploration_targets(self.drones,self.coverage)
         next_states = []
+        # Calculate all drone velocities before moving any drone.
         for drone in self.drones:
-            drone.desired_velocity = calculate_boids_velocity(
+            boids_velocity = calculate_boids_velocity(
                 drone,
                 self.drones,
                 self.separation_radius,
@@ -133,20 +142,20 @@ class DroneModel(ap.Model):
                 self.alignment_weight,
                 self.cohesion_weight
             )
-
+            exploration_velocity = calculate_exploration_velocity(drone)
+            drone.desired_velocity = (boids_velocity[0] * self.boids_weight+ exploration_velocity[0] * self.exploration_weight,
+                0.0,
+                boids_velocity[2] * self.boids_weight+ exploration_velocity[2] * self.exploration_weight)
+        # Calculate the next positions.
         for drone in self.drones:
-
             new_position, new_velocity = calculate_movement(
                 drone,
                 drone.desired_velocity,
                 self.step_duration_s
             )
-            next_states.append(
-                (drone, new_position, new_velocity)
-            )
-
+            next_states.append( (drone, new_position, new_velocity))
+        # Apply all movements simultaneously.
         for drone, new_position, new_velocity in next_states:
-
             drone.position = new_position
             drone.velocity = new_velocity
 
