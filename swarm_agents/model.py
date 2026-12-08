@@ -51,29 +51,16 @@ class DroneModel(ap.Model):
 
         if not math.isfinite(max_speed) or max_speed <= 0:
             raise ValueError("max_speed must be a positive finite number")
-
-        self.drones = ap.AgentList(
-            self,
-            self.num_drones,
-            DroneAgent
-        )
-
+        self.drones = ap.AgentList(self,self.num_drones,DroneAgent )
         self.drones_by_camera_id = {}
 
         for i, (drone, position, velocity) in enumerate(
             zip(self.drones, initial_positions, initial_velocities),
             start=1
         ):
-            self.coordination = CoordinationManager(
-            self.drones,
-            vote_ttl=self.p.get("vote_ttl", 3.0),
-            timeout=self.p.get("coordination_timeout", 30.0),
-            radius=self.p.get("candidate_radius", 4.0)
-            )
 
             normalized_position = tuple(float(value) for value in position)
             normalized_velocity = tuple(float(value) for value in velocity)
-
             if len(normalized_position) != 3 or not all(
                 math.isfinite(value) for value in normalized_position
             ):
@@ -93,8 +80,15 @@ class DroneModel(ap.Model):
             drone.position = normalized_position
             drone.velocity = normalized_velocity
             drone.max_speed = max_speed
-
             self.drones_by_camera_id[drone.camera_id] = drone
+            
+        # Initialize coordination manager
+        self.coordination = CoordinationManager(
+            self.drones,
+            vote_ttl=self.p.get("vote_ttl", 3.0),
+            timeout=self.p.get("coordination_timeout", 30.0),
+            radius=self.p.get("candidate_radius", 4.0)
+)
 
         # Initialize simulation timing
         self.step_duration_s = float(
@@ -135,55 +129,70 @@ class DroneModel(ap.Model):
             raise ValueError("Boids weights cannot be negative")
 
     
-def step(self):
-    self.coordination.expire()
-    #Assign exploration targets only to dronesthat are not investigating a candidate.
-    available_drones = [ drone for drone in self.drones if drone.coordination_point is None]
-    assign_exploration_targets(available_drones,self.coverage)
-    next_states = []
-    # Calculate all drone velocities before moving any drone.
-    for drone in self.drones:
-        boids_velocity = calculate_boids_velocity(
-            drone,
-            self.drones,
-            self.separation_radius,
-            self.neighbor_radius,
-            self.separation_weight,
-            self.alignment_weight,
-            self.cohesion_weight
-        )
-        if drone.coordination_point is not None:
-            # Move toward the assigned candidate.
-            dx = drone.coordination_point[0] - drone.position[0]
-            dz = drone.coordination_point[1] - drone.position[2]
-            distance = math.sqrt(dx ** 2 + dz ** 2)
-            if distance > 0:
-                coordination_velocity = ( dx / distance * drone.max_speed,0.0,
-                    dz / distance * drone.max_speed
+    def step(self):
+        self.coordination.expire()
+        print("Después de expire:")
+        for drone in self.drones:
+            print(drone.drone_id, drone.position, drone.coordination_point)
+        #Assign exploration targets only to dronesthat are not investigating a candidate.
+        available_drones = [ drone for drone in self.drones if drone.coordination_point is None]
+        assign_exploration_targets(available_drones,self.coverage)
+        next_states = []
+        # Calculate all drone velocities before moving any drone.
+        for drone in self.drones:
+            boids_velocity = calculate_boids_velocity(
+                drone,
+                self.drones,
+                self.separation_radius,
+                self.neighbor_radius,
+                self.separation_weight,
+                self.alignment_weight,
+                self.cohesion_weight
+            )
+            if drone.coordination_point is not None:
+                # Move toward the assigned candidate.
+                dx = drone.coordination_point[0] - drone.position[0]
+                dz = drone.coordination_point[1] - drone.position[2]
+                distance = math.sqrt(dx ** 2 + dz ** 2)
+                if distance > 0:
+                    coordination_velocity = ( dx / distance * drone.max_speed,0.0,
+                        dz / distance * drone.max_speed
+                    )
+                else:
+                    coordination_velocity = (0.0, 0.0, 0.0)
+                desired_velocity = (
+                    boids_velocity[0] * self.boids_weight+ coordination_velocity[0] * 2.0,
+                    0.0,
+                    boids_velocity[2] * self.boids_weight+ coordination_velocity[2] * 2.0
                 )
             else:
-                coordination_velocity = (0.0, 0.0, 0.0)
-            desired_velocity = (
-                boids_velocity[0] * self.boids_weight+ coordination_velocity[0] * 2.0,
-                0.0,
-                boids_velocity[2] * self.boids_weight+ coordination_velocity[2] * 2.0
-            )
-        else:
-            exploration_velocity = calculate_exploration_velocity(drone)
+                exploration_velocity = calculate_exploration_velocity(drone)
 
-            desired_velocity = (boids_velocity[0] * self.boids_weight+ exploration_velocity[0] * self.exploration_weight,
-                0.0,
-                boids_velocity[2] * self.boids_weight+ exploration_velocity[2] * self.exploration_weight )
+                desired_velocity = (boids_velocity[0] * self.boids_weight+ exploration_velocity[0] * self.exploration_weight,
+                    0.0,
+                    boids_velocity[2] * self.boids_weight+ exploration_velocity[2] * self.exploration_weight )
 
-        drone.desired_velocity = desired_velocity
-    # Calculate the next positions.
-    for drone in self.drones:
-        new_position, new_velocity = calculate_movement(drone,drone.desired_velocity,self.step_duration_s)
-        next_states.append((drone, new_position, new_velocity))
-    # Apply all movements simultaneously.
-    for drone, new_position, new_velocity in next_states:
-        drone.position = new_position
-        drone.velocity = new_velocity
+            drone.desired_velocity = desired_velocity
+            print(
+            drone.drone_id,
+            "Target:", drone.coordination_point,
+            "Desired velocity:", drone.desired_velocity,
+            "Max speed:", drone.max_speed
+        )
+        # Calculate the next positions.
+        for drone in self.drones:
+            new_position, new_velocity = calculate_movement(drone,drone.desired_velocity,self.step_duration_s)
+            next_states.append((drone, new_position, new_velocity))
+        print(
+        drone.drone_id,
+        "New position:", new_position,
+        "New velocity:", new_velocity,
+        "Delta time:", self.step_duration_s
+    )
+        # Apply all movements simultaneously.
+        for drone, new_position, new_velocity in next_states:
+            drone.position = new_position
+            drone.velocity = new_velocity
 
     def start_live(self, seed=1):
         """Start an unbounded AgentPy run."""
