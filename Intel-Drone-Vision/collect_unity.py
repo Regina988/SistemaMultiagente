@@ -5,8 +5,9 @@ from pathlib import Path
 import uuid
 
 import cv2
-import numpy as np
 import websockets
+
+from app.vision.unity_protocol import decode_unity_frame
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -14,13 +15,9 @@ MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
 
 def save_unity_frame(message: bytes, output_dir: Path) -> Path | None:
-    if len(message) < 2 or len(message) > MAX_IMAGE_BYTES + 1:
-        return None
-
-    drone_id = message[0]
-    encoded_image = np.frombuffer(message[1:], dtype=np.uint8)
-    frame = cv2.imdecode(encoded_image, cv2.IMREAD_COLOR)
-    if frame is None:
+    try:
+        drone_id, frame = decode_unity_frame(message)
+    except ValueError:
         return None
 
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -45,12 +42,16 @@ async def receive_unity_frames(websocket, output_dir: Path):
         await websocket.send('{"saved":true}')
 
 
-async def run_server(host: str, port: int, output_dir: Path):
+def create_handler(output_dir: Path):
     async def handler(websocket):
         await receive_unity_frames(websocket, output_dir)
 
+    return handler
+
+
+async def run_server(host: str, port: int, output_dir: Path):
     async with websockets.serve(
-        handler,
+        create_handler(output_dir),
         host,
         port,
         max_size=MAX_IMAGE_BYTES + 1,

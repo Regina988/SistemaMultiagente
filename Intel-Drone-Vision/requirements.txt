@@ -1,5 +1,5 @@
 
-ultralytics[export-openvino]
+ultralytics[export-openvino]==8.4.211
 fastapi
 uvicorn[standard]
 python-multipart
@@ -9,4 +9,4 @@ pydantic
 requests
 pytest
 httpx
-websockets
+websockets>=12

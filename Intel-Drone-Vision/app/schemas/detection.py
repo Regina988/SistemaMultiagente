@@ -1,5 +1,5 @@
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional
 
 
@@ -16,6 +16,11 @@ class BoundingBox(BaseModel):
     y2: float
 
 
+class ImageDimensions(BaseModel):
+    width: int
+    height: int
+
+
 class DetectionAttributes(BaseModel):
     detected_color: str
     color_score: float
@@ -27,7 +32,7 @@ class TargetMatch(BaseModel):
 
 
 class Detection(BaseModel):
-    class_name: str
+    class_name: str = Field(alias="class")
     class_id: int
     confidence: float
     bounding_box: BoundingBox
@@ -39,6 +44,6 @@ class DetectionResponse(BaseModel):
     drone_id: str
     timestamp: str
     drone_position: DronePosition
-    image_dimensions: dict
+    image_dimensions: ImageDimensions
     detection_count: int
-    detections: list[dict]
+    detections: list[Detection]

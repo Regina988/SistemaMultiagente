@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api.routes import router
-from app.core.config import MODEL_PATH
+from app.core.config import get_model_path
 from app.vision.detector import PersonDetector
 
 
@@ -13,15 +13,8 @@ async def lifespan(app: FastAPI):
 
     print("Starting Intel Drone Vision Service...")
 
-    if not MODEL_PATH.exists():
-        raise RuntimeError(
-            f"Model not found: {MODEL_PATH}. "
-            "Set VISION_MODEL_PATH to an exported OpenVINO model directory."
-        )
-
-    app.state.detector = PersonDetector(
-        str(MODEL_PATH)
-    )
+    model_path = get_model_path()
+    app.state.detector = PersonDetector(str(model_path))
 
     print("Vision service initialized!")
 

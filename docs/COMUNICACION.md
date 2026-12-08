@@ -5,11 +5,11 @@ Unity y Python se comunican por **WebSockets**. Python es el **servidor** y Unit
 | Canal | Puerto | Dirección | Formato | Script en Unity |
 |---|---|---|---|---|
 | Enjambre (AgentPy) | `8767` | Python → Unity | JSON (texto) | `ManagerEnjambre.cs` |
-| Visión (YOLO / OpenVINO) | `8766` | Unity → Python, con respuesta | Binario (imagen) → JSON | `CamaraWebSocket.cs` |
+| Visión (YOLO / OpenVINO) | `8766` | Unity → Python, con respuesta | Binario (imagen) → JSON | `Intel-Drone-Vision/websocket_server.py` |
 
 ```
  AgentPy ──(8767) posiciones y estados ──▶ Unity: crea y mueve los drones
- Unity ──(8766) imagen de cada cámara ──▶ YOLO ──▶ respuesta JSON ──▶ Unity
+ Unity ──(8766) imagen de cada cámara ──▶ OpenVINO ──▶ respuesta JSON ──▶ Unity
 ```
 
 ## Canal 1: Enjambre (puerto 8767)
@@ -56,13 +56,31 @@ id_dron = mensaje[0]
 frame = cv2.imdecode(np.frombuffer(mensaje[1:], np.uint8), cv2.IMREAD_COLOR)
 ```
 
-**Respuesta de Python → Unity (JSON).** Por ahora Unity solo la muestra en la consola:
+**Respuesta de Python → Unity (JSON).** Unity la muestra en la consola. Se conservan los campos resumidos históricos y se incluye la lista completa de detecciones humanas:
 
 ```json
-{ "id_dron": 2, "detectado": true, "clase": "persona", "confianza": 0.87, "latencia_ms": 34.1 }
+{
+  "id_dron": 2,
+  "detectado": true,
+  "clase": "persona",
+  "confianza": 0.87,
+  "latencia_ms": 34.1,
+  "detecciones": [
+    {
+      "class": "person",
+      "class_id": 1,
+      "confidence": 0.87,
+      "bounding_box": { "x1": 12.0, "y1": 20.0, "x2": 190.0, "y2": 410.0 }
+    }
+  ]
+}
 ```
 
-> El servidor debe aceptar mensajes grandes: `websockets.serve(..., max_size=None)`. El límite por defecto (1 MB) puede cortar imágenes.
+`latencia_ms` incluye decodificación e inferencia. El servidor admite mensajes de hasta 10 MB más el byte del ID; una imagen inválida recibe `{"error":"invalid_image"}`. La respuesta resumida usa la detección de mayor confianza; si no hay personas, `detectado` es `false`, `clase` es `"ninguna"`, `confianza` es `0` y `detecciones` queda vacía.
+
+### Servidor real y colector
+
+El servidor real está en `Intel-Drone-Vision/websocket_server.py` y requiere `VISION_MODEL_PATH`. El colector `Intel-Drone-Vision/collect_unity.py` guarda JPG sin inferencia. Ambos usan por defecto el puerto `8766`, así que solo uno puede ejecutarse a la vez; para capturar, cambia el colector y la URL del prefab `Dron` a otro puerto, por ejemplo `8768`.
 
 ## Probar el lado de Unity sin AgentPy ni YOLO
 
@@ -77,7 +95,7 @@ python servidor_enjambre.py   # terminal 1: 3 drones volando en círculo
 python servidor_vision.py     # terminal 2: muestra lo que ve cada dron
 ```
 
-Después, dar **Play** en Unity con la escena `Bosque`. Deben aparecer 3 drones y una ventana de OpenCV por cada uno.
+Después, dar **Play** en Unity con la escena `Bosque`. Deben aparecer 3 drones y una ventana de OpenCV por cada uno. `servidor_vision.py` es solo una vista de prueba; para detecciones reales usa el servidor OpenVINO indicado arriba.
 
 ## Configuración en Unity
 

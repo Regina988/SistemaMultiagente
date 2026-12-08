@@ -12,7 +12,10 @@ venv/
 *.bin
 *.xml
 models/
-datasets/
+datasets/*
+!datasets/yolo_dataset/
+datasets/yolo_dataset/*
+!datasets/yolo_dataset/dataset.yaml
 runs/
 model_comparison.csv
 

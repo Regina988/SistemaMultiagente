@@ -31,6 +31,8 @@ git clone https://github.com/Regina988/SistemaMultiagente.git
 4. Abrir la escena principal: `Assets/Scenes/Bosque.unity`.
 5. Dar **Play**: las personas caminan por sus rutas. Para ver los drones hay que correr los servidores de Python (ver [COMUNICACION.md](COMUNICACION.md)).
 
+`Bosque.unity` es también la primera escena habilitada en Build Settings, por lo que los ejecutables arrancan en la simulación principal.
+
 > El clone pesa ~500 MB porque incluye los assets del bosque y de las personas (ver más abajo). Es normal que tarde.
 
 ## Assets de terceros incluidos en el repo

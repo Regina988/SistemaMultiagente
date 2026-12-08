@@ -1,143 +1,92 @@
-
 # Intel Drone Vision Service
 
-Servicio de vision para el enjambre de drones. Incluye captura de imagenes desde Unity,
-entrenamiento YOLO con etiquetas propias y exportacion OpenVINO FP32, FP16 e INT8.
+Servicio de detección de personas con YOLO y OpenVINO. Incluye captura de imágenes desde Unity, entrenamiento, exportación de precisiones y evaluación.
 
-## Technologies
+## Instalación
 
-- Python 3.11
-- YOLO11n
-- Intel OpenVINO
-- OpenCV
-- FastAPI
-- NumPy
-- WebSockets
-
-## Installation
-
-Create a virtual environment:
-
-```bash
-python -m venv .venv
-```
-
-Activate on Windows:
+Desde esta carpeta:
 
 ```powershell
+python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-```
-
-Install dependencies:
-
-```bash
 pip install -r requirements.txt
 ```
 
-## Dataset de Unity
+Ultralytics está fijado a `8.4.211` para que entrenamiento y exportación usen una versión reproducible.
 
-El script `collect_unity.py` escucha el mismo protocolo binario que `CamaraWebSocket.cs`
-en el puerto 8766 y guarda cada JPG sin etiquetar. Ejecuta el colector antes de dar Play
-en Unity. Si el servidor real ya usa ese puerto, selecciona otro puerto y actualiza la
-URL del componente `CamaraWebSocket` en Unity.
+## Capturar y preparar el dataset
+
+El colector recibe el protocolo binario de `CamaraWebSocket.cs`: un byte con el ID del dron seguido por una imagen JPG. Guarda imágenes sin etiquetar en `datasets/unlabeled`.
 
 ```powershell
 python collect_unity.py --port 8766 --output datasets/unlabeled
 ```
 
-El colector solo guarda imagenes; no genera etiquetas automaticamente. Revisa y etiqueta
-las capturas en CVAT o Label Studio con cajas para `person`, y exporta las etiquetas en
-formato YOLO. Las imagenes sin personas llevan un archivo `.txt` vacio correspondiente.
-Descarta capturas borrosas/repetidas y separa entrenamiento, validacion y prueba por
-escena o sesion para evitar fotogramas casi identicos entre divisiones.
+El colector y el servidor de inferencia usan el puerto `8766`; ejecútalos por separado. Para recolectar mientras configuras Unity para el puerto alternativo `8768`, ejecuta:
 
-Estructura esperada (puedes copiar `dataset.example.yaml` como `dataset.yaml`):
+```powershell
+python collect_unity.py --port 8768 --output datasets/unlabeled
+```
+
+El repositorio incluye `datasets/yolo_dataset/dataset.yaml`. Después de etiquetar las imágenes en formato YOLO, organiza el dataset así:
 
 ```text
 datasets/yolo_dataset/
-	images/{train,val,test}/
-	labels/{train,val,test}/
+  dataset.yaml
+  images/{train,val,test}/
+  labels/{train,val,test}/
 ```
 
-Una sola clase es suficiente: `0: person`. Las escenas sin personas cuentan como
-negativos; no hace falta una clase `no_person` para deteccion de objetos.
+El YAML no fija `path`: Ultralytics usa la carpeta donde está `dataset.yaml` como raíz. Mantén las divisiones por escena o sesión para evitar fotogramas casi idénticos entre entrenamiento, validación y prueba. Usa una sola clase `person` (`0: person`); deja vacías las etiquetas YOLO de imágenes negativas.
 
-## Entrenar y exportar
-
-Desde esta carpeta, con el entorno virtual activado:
+## Entrenar, exportar y comparar
 
 ```powershell
-python train_model.py --data dataset.yaml --epochs 100 --imgsz 640 --batch 8
-python export_model.py --weights runs/detect/person_unity/weights/best.pt --precision all --data dataset.yaml
+python train_model.py --data datasets/yolo_dataset/dataset.yaml --epochs 100 --imgsz 640 --batch 8
+python export_model.py --weights runs/detect/person_unity/weights/best.pt --precision all --data datasets/yolo_dataset/dataset.yaml
+python evaluate_models.py --data datasets/yolo_dataset/dataset.yaml --split test --models models/person_fp32 models/person_fp16 models/person_int8
 ```
 
-El entrenamiento parte de `yolo11n.pt` (descargado por Ultralytics si hace falta). Ajusta
-`--batch` a la memoria disponible y agrega `--device cpu` para entrenar sin GPU. Las
-exportaciones quedan en `models/person_fp32`, `models/person_fp16` y `models/person_int8`.
-INT8 usa el YAML para calibracion; emplea datos representativos de entrenamiento/calibracion,
-no el conjunto de prueba.
+Las exportaciones aparecen en `models/person_fp32`, `models/person_fp16` y `models/person_int8`. Si alguna carpeta solicitada ya existe, el exportador aborta sin reemplazarla; agrega `--overwrite` para publicar las nuevas exportaciones. Primero completa el entrenamiento; INT8 usa el YAML para calibración y no debe calibrarse con el conjunto de prueba.
 
-## Comparar modelos
+La evaluación escribe `model_comparison.csv` con precisión, recall, mAP50, mAP50-95 y latencia reportada por Ultralytics. Revisa también falsos positivos en imágenes negativas y mide el rendimiento en el hardware final.
 
-Evalua los tres artefactos sobre el mismo conjunto de prueba y genera un CSV con precision,
-recall, mAP y latencia reportada por Ultralytics:
+## Ejecutar la API HTTP
+
+`VISION_MODEL_PATH` es obligatorio. Las rutas relativas se resuelven desde esta carpeta. Ejemplo en PowerShell:
 
 ```powershell
-python evaluate_models.py --data dataset.yaml --split test --models models/person_fp32 models/person_fp16 models/person_int8
-```
-
-Compara tambien falsos positivos en imagenes negativas y mide latencia en el hardware final.
-La medicion de validacion no sustituye una prueba de carga con varios drones.
-
-## Ejecutar el servicio
-
-Selecciona el artefacto OpenVINO que quieras probar mediante `VISION_MODEL_PATH`:
-
-```powershell
-$env:VISION_MODEL_PATH = "models/person_fp16"
+$env:VISION_MODEL_PATH = "models/person_fp32"
 uvicorn app.main:app --reload
 ```
 
-Por defecto el servicio conserva `models/yolo11n_openvino_model` para compatibilidad con
-la exportacion anterior. Rutas relativas se resuelven desde esta carpeta.
+La API está en `http://localhost:8000/docs` y ofrece `GET /health`, `GET /v1/detections/health` y `POST /v1/detections`.
 
-```text
-API: http://localhost:8000/docs
+## Ejecutar inferencia para Unity
+
+En otra terminal, desde esta carpeta y con la misma variable configurada:
+
+```powershell
+$env:VISION_MODEL_PATH = "models/person_fp32"
+python websocket_server.py --port 8766
 ```
 
-## API
+Este servidor responde a `CamaraWebSocket` con los campos `id_dron`, `detectado`, `clase`, `confianza` y `latencia_ms`, más `detecciones` con las cajas. La lista incluye clases humanas `person`, `pedestrian` y `people`, normalizadas como `person`.
 
-GET `/health`
+`python/servidor_vision.py` sigue disponible como servidor de prueba que muestra imágenes y envía respuestas vacías. No corre inferencia OpenVINO. No inicies ese servidor de prueba, el colector y el servidor de inferencia al mismo tiempo en el mismo puerto.
 
-GET `/v1/detections/health`
+Para probar un artefacto con una imagen local:
 
-POST `/v1/detections`
-
-El servicio FastAPI recibe imagenes por HTTP. `collect_unity.py` sirve para recolectar
-capturas con el WebSocket de Unity; no reemplaza el servidor WebSocket de inferencia del
-enjambre.
-
-```bash
-uvicorn app.main:app --reload
+```powershell
+python predict_model.py --image bus.jpg
 ```
 
-## API documentation
+## Pruebas
 
-http://localhost:8000/docs
+Desde la raíz del repositorio:
 
-## Endpoints
+```powershell
+python -m pytest
+```
 
-GET /health
-
-GET /v1/detections/health
-
-POST /v1/detections
-
-## Responsibilities
-
-- Receive images from Unity.
-- Detect people using YOLO.
-- Execute inference using OpenVINO.
-- Analyze basic visual attributes.
-- Return structured JSON detections.
-- Provide detection results to AgentPy.
+Las pruebas usan imágenes pequeñas, datos temporales y detectores simulados; no entrenan modelos ni generan métricas reales.

@@ -15,6 +15,7 @@ from fastapi import (
 
 from app.vision.target_matcher import TargetMatcher
 from app.core.config import MAX_IMAGE_SIZE
+from app.schemas.detection import DetectionResponse
 
 
 router = APIRouter()
@@ -22,7 +23,11 @@ router = APIRouter()
 target_matcher = TargetMatcher()
 
 
-@router.post("/v1/detections")
+@router.post(
+    "/v1/detections",
+    response_model=DetectionResponse,
+    response_model_exclude_none=True,
+)
 async def process_detection(
     request: Request,
     drone_id: str = Form(...),
