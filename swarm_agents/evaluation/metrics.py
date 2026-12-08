@@ -1,4 +1,4 @@
-"""Métricas acumuladas de una corrida de exploración."""
+"""MÃ©tricas acumuladas de una corrida de exploraciÃ³n."""
 
 from __future__ import annotations
 
