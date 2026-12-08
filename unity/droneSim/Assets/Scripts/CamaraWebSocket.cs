@@ -53,6 +53,16 @@ public class CamaraWebSocket : MonoBehaviour
     private float siguienteTiempoCaptura;
     private bool enviando;
 
+    // Metadatos del mismo frame. El servidor de prueba ignora este mensaje de texto.
+    [Serializable]
+    private class PoseCamara
+    {
+        public string tipo = "camara";
+        public int id_dron;
+        public Vector3 posicion, frente, derecha, arriba;
+        public float fov, aspecto, suelo;
+    }
+
     private async void Start()
     {
         if (camaraDron == null) camaraDron = GetComponentInChildren<Camera>();
@@ -174,6 +184,7 @@ public class CamaraWebSocket : MonoBehaviour
                 true,
                 cts.Token);
 
+<<<<<<< HEAD
             if (paqueteMascara != null)
             {
                 await ws.SendAsync(
@@ -182,6 +193,28 @@ public class CamaraWebSocket : MonoBehaviour
                     true,
                     cts.Token);
             }
+=======
+            // Capturar la pose antes del primer await: corresponde exactamente al JPG.
+            Transform vista = camaraDron.transform;
+            Terrain terreno = Terrain.activeTerrain;
+            var pose = new PoseCamara
+            {
+                id_dron = idDron,
+                posicion = vista.position,
+                frente = vista.forward,
+                derecha = vista.right,
+                arriba = vista.up,
+                fov = camaraDron.fieldOfView,
+                aspecto = camaraDron.aspect,
+                suelo = terreno != null
+                    ? terreno.SampleHeight(vista.position) + terreno.transform.position.y : 0f
+            };
+            byte[] metadatos = Encoding.UTF8.GetBytes(JsonUtility.ToJson(pose));
+            await ws.SendAsync(new ArraySegment<byte>(metadatos), WebSocketMessageType.Text, true, cts.Token);
+
+            // 3. Enviar como mensaje binario.
+            await ws.SendAsync(new ArraySegment<byte>(paquete), WebSocketMessageType.Binary, true, cts.Token);
+>>>>>>> coordination
         }
         catch (Exception e)
         {
