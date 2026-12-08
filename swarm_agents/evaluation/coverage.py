@@ -1,4 +1,4 @@
-"""Acumulador de terreno visible desde las cámaras de Unity."""
+"""Acumulador de terreno visible desde las cÃ¡maras de Unity."""
 
 from __future__ import annotations
 
@@ -76,7 +76,7 @@ class CoverageGrid:
         return samples.mean(axis=(1, 3), dtype=np.float32)
 
     def update_visibility(self, drone_id: int, mask: np.ndarray) -> float:
-        """Union one camera observation and return its visible ground area in m²."""
+        """Union one camera observation and return its visible ground area in mÂ²."""
         array = np.asarray(mask, dtype=bool)
         expected_shape = (SAMPLES_PER_AXIS, SAMPLES_PER_AXIS)
         if array.shape != expected_shape:
