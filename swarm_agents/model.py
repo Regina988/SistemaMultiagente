@@ -266,7 +266,7 @@ class DroneModel(ap.Model):
 
             visible_area_m2 = self.coverage.update_visibility(
                 camera_id,
-                mask
+                unpack_visibility_mask(mask),
             )
 
             self.metrics.observe_camera(

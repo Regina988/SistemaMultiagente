@@ -34,5 +34,17 @@ class IntegrationTests(unittest.TestCase):
         for other in self.model.drones[1:]:
             self.assertIsNone(other.coordination_point)
 
+    def test_packed_camera_mask_updates_coverage(self):
+        drone = self.model.drones[0]
+        packed_mask = b"\x01" + bytes(4999)
+        self.model.queue_camera_observation(
+            drone.camera_id, drone.position, packed_mask
+        )
+
+        self.model.sim_step()
+
+        self.assertEqual(self.model.coverage.observed_samples, 1)
+        self.assertEqual(drone.visible_area_m2, 1.0)
+
 if __name__ == "__main__":
     unittest.main()
