@@ -15,6 +15,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import websockets
+from port_utils import PortConflictError, serve_with_port_diagnostic
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -371,8 +372,12 @@ async def main():
     )
     primera_mascara_recibida = asyncio.Event()
 
-    async with websockets.serve(
-        recibir_imagenes, "localhost", PUERTO, max_size=None
+    async with serve_with_port_diagnostic(
+        recibir_imagenes,
+        "localhost",
+        PUERTO,
+        "servidor_vision.py",
+        max_size=None,
     ):
         print(f"Servidor de visión activo en ws://localhost:{PUERTO}")
         print("Se abrirán las vistas de cámara y el mapa de cobertura acumulada.")
@@ -390,4 +395,7 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except PortConflictError as error:
+        print(error)

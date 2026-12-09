@@ -69,7 +69,7 @@ public static class ConfigurarMaterialDron
 
         // 5. Por si alguna instancia en escena tiene materiales sobrescritos.
         int instancias = 0;
-        foreach (Renderer r in Object.FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+        foreach (Renderer r in Object.FindObjectsByType<Renderer>())
         {
             GameObject origen = PrefabUtility.GetCorrespondingObjectFromOriginalSource(r.gameObject);
             if (origen == null || AssetDatabase.GetAssetPath(origen) != Fbx) continue;

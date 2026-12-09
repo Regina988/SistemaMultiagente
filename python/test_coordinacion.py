@@ -4,6 +4,7 @@ import asyncio
 import csv
 import json
 import math
+import socket
 import struct
 import tempfile
 import unittest
@@ -13,9 +14,11 @@ import cv2
 import numpy as np
 import websockets
 
-from coordinacion import (Coordination, LOCAL_MODEL, Server, VISION, Vision,
-                          closest_distance, project_detection)
+from coordinacion import (ALTITUD_REVISION_M, Coordination, LOCAL_MODEL, Server,
+                          VISION, Vision, closest_distance, project_detection)
 from evaluation.coverage import pack_visibility_mask
+from obstacle_navigation import ObstacleMap, ObstacleMapError
+from port_utils import PortConflictError, check_port_available, port_conflict_message
 
 
 def observation(x=0, z=10, confidence=.9, match=True):
@@ -41,6 +44,122 @@ def visibility_packet(drone_id, position, mask):
         + struct.pack("<ffffff", -10.0, -10.0, 0.0, 0.0, 10.0, 10.0)
     )
     return header + pack_visibility_mask(mask)
+
+
+def obstacle_map_payload(obstacles=None, **overrides):
+    return {
+        "tipo": "mapa_obstaculos",
+        "version": 1,
+        "origin_x": -10.0,
+        "origin_z": -10.0,
+        "width_m": 20.0,
+        "height_m": 20.0,
+        "cell_size_m": 1.0,
+        "obstaculos": obstacles or [],
+        **overrides,
+    }
+
+
+class ObstacleNavigationTests(unittest.TestCase):
+    def test_astar_detours_at_blocked_altitude_and_passes_above_obstacle(self):
+        obstacle_map = ObstacleMap.from_payload(obstacle_map_payload([
+            {"x": 0.0, "z": 0.0, "radio": 2.0, "y_min": 0.0, "y_max": 24.0}
+        ]))
+        path = obstacle_map.find_path((-8.0, 0.0), (8.0, 0.0), 20.0)
+        self.assertIsNotNone(path)
+        self.assertGreater(sum(math.dist(a, b) for a, b in zip(path, path[1:])), 16.0)
+        self.assertTrue(all(obstacle_map.segment_clear(a, b, 19.4, 20.6) for a, b in zip(path, path[1:])))
+        self.assertTrue(obstacle_map.vertical_clear(8.0, 8.0, 20.0, 30.0))
+        self.assertFalse(obstacle_map.vertical_clear(0.0, 0.0, 20.0, 30.0))
+
+        high_path = obstacle_map.find_path((-8.0, 0.0), (8.0, 0.0), 30.0)
+        self.assertIsNotNone(high_path)
+        self.assertAlmostEqual(sum(math.dist(a, b) for a, b in zip(high_path, high_path[1:])), 16.0, places=3)
+
+    def test_map_rejects_invalid_schema_and_non_finite_obstacles(self):
+        with self.assertRaisesRegex(ObstacleMapError, "versión"):
+            ObstacleMap.from_payload(obstacle_map_payload(version=2))
+        with self.assertRaisesRegex(ObstacleMapError, "resolución"):
+            ObstacleMap.from_payload(obstacle_map_payload(cell_size_m=2.0))
+        with self.assertRaisesRegex(ObstacleMapError, "no es finito"):
+            ObstacleMap.from_payload(obstacle_map_payload([
+                {"x": float("nan"), "z": 0.0, "radio": 1.0, "y_min": 0.0, "y_max": 2.0}
+            ]))
+
+    def test_no_route_returns_none_when_obstacles_close_the_area(self):
+        wall = [
+            {"x": 0.0, "z": float(z), "radio": 1.0, "y_min": 0.0, "y_max": 40.0}
+            for z in range(-10, 11)
+        ]
+        obstacle_map = ObstacleMap.from_payload(obstacle_map_payload(wall))
+        self.assertIsNone(obstacle_map.find_path((-8.0, 0.0), (8.0, 0.0), 20.0))
+
+    def test_candidate_observation_points_are_clear_and_separated(self):
+        obstacle_map = ObstacleMap.from_payload(obstacle_map_payload(
+            origin_x=-100.0, origin_z=-100.0, width_m=200.0, height_m=200.0
+        ))
+        first = obstacle_map.observation_point((0.0, 0.0), (-30.0, 0.0))
+        second = obstacle_map.observation_point(
+            (0.0, 0.0), (30.0, 0.0), avoid_points=[first]
+        )
+        self.assertIsNotNone(first)
+        self.assertIsNotNone(second)
+        self.assertAlmostEqual(math.dist(first, (0.0, 0.0)), 4.0, places=3)
+        self.assertGreaterEqual(math.dist(first, second), 6.0)
+
+    def test_close_review_falls_back_to_the_next_clear_observation_radius(self):
+        obstacle_map = ObstacleMap.from_payload(obstacle_map_payload([
+            {"x": 0.0, "z": 0.0, "radio": 7.0, "y_min": 0.0, "y_max": 15.0}
+        ], origin_x=-100.0, origin_z=-100.0, width_m=200.0, height_m=200.0))
+        model = Coordination({"drones": 3})
+        model.sim_setup()
+        model.obstacle_map = obstacle_map
+        model.require_obstacle_map = True
+        now = [100.0]
+        model.clock = lambda: now[0]
+        model.started = now[0]
+        now[0] += .1
+        model.observe(1, [observation(x=0.0, z=0.0)], now[0])
+        model.sim_step()
+
+        members = [drone for drone in model.drones if drone.candidate == 1]
+        self.assertEqual(len(members), 2)
+        for drone in members:
+            self.assertIsNotNone(drone.observation_point)
+            self.assertGreaterEqual(
+                math.dist(drone.observation_point, (0.0, 0.0)), 9.9
+            )
+
+    def test_coordination_holds_when_patrol_route_has_no_safe_path(self):
+        wall = [
+            {"x": -62.0, "z": float(z), "radio": 1.0, "y_min": 0.0, "y_max": 40.0}
+            for z in range(-100, 101)
+        ]
+        payload = obstacle_map_payload(
+            wall, origin_x=-100.0, origin_z=-100.0, width_m=200.0, height_m=200.0
+        )
+        obstacle_map = ObstacleMap.from_payload(payload)
+        model = Coordination({"drones": 3})
+        model.sim_setup()
+        model.obstacle_map = obstacle_map
+        model.require_obstacle_map = True
+        now = [100.0]
+        model.clock = lambda: now[0]
+        model.started = now[0]
+        drone = model.drones[0]
+        original = drone.position.copy()
+        model.sim_step()
+        self.assertTrue(np.array_equal(drone.position, original))
+        self.assertEqual(drone.navigation_status, "esperando_ruta")
+
+        clear_map = ObstacleMap.from_payload(obstacle_map_payload(
+            origin_x=-100.0, origin_z=-100.0, width_m=200.0, height_m=200.0
+        ))
+        model.obstacle_map = clear_map
+        now[0] += 1.1
+        model.sim_step()
+        self.assertNotEqual(drone.navigation_status, "esperando_ruta")
+        self.assertFalse(np.array_equal(drone.position, original))
 
 
 class CoordinationTests(unittest.TestCase):
@@ -74,6 +193,13 @@ class CoordinationTests(unittest.TestCase):
         self.assertLess(after[1], before[1])
         self.assertLess(math.dist(after[[0, 2]], (0, 10)), math.dist(before[[0, 2]], (0, 10)))
 
+    def test_candidate_never_assigns_more_than_two_drones(self):
+        self.see(1)
+        self.see(3)
+        assigned = [drone.drone_id for drone in self.model.drones if drone.candidate == 1]
+        self.assertEqual(assigned, [1, 2])
+        self.assertIsNone(self.model.drones[2].candidate)
+
     def test_one_drone_cannot_confirm(self):
         for _ in range(5):
             self.see(1)
@@ -89,6 +215,125 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual([d.state for d in self.model.drones], ["confirmado", "confirmado", "patrullando"])
         self.assertIsNotNone(self.model.first_found)
 
+    def test_consensus_waits_until_both_drones_reach_review_altitude(self):
+        self.model.obstacle_map = ObstacleMap.from_payload(obstacle_map_payload(
+            origin_x=-100.0, origin_z=-100.0, width_m=200.0, height_m=200.0
+        ))
+        self.model.require_obstacle_map = True
+        self.see(1)
+        self.see(1)
+        candidate = self.model.candidates[1]
+        self.assertFalse(candidate["votes"])
+        self.model.sim_step()
+
+        members = [drone for drone in self.model.drones if drone.candidate == 1]
+        self.assertEqual(len(members), 2)
+        for drone in members:
+            self.assertIsNotNone(drone.observation_point)
+            drone.position = np.array([
+                drone.observation_point[0], 20.0, drone.observation_point[1]
+            ])
+
+        self.see(1)
+        self.see(1)
+        self.see(2)
+        self.see(2)
+        self.assertIsNone(self.model.first_found)
+        for _ in range(38):
+            self.model.sim_step()
+        for drone in members:
+            self.assertAlmostEqual(float(drone.position[1]), 5.0, places=6)
+            self.assertAlmostEqual(
+                math.dist(drone.position[[0, 2]], drone.observation_point), 0.0, places=6
+            )
+
+        self.see(1)
+        self.see(1)
+        self.see(2)
+        self.assertIsNone(self.model.first_found)
+        self.see(2)
+        self.assertEqual(candidate["confirmed"], True)
+        self.assertEqual([drone.state for drone in members], ["confirmado", "confirmado"])
+
+    def test_moving_candidate_is_followed_and_observation_points_replanned(self):
+        self.model.obstacle_map = ObstacleMap.from_payload(obstacle_map_payload(
+            origin_x=-100.0, origin_z=-100.0, width_m=200.0, height_m=200.0
+        ))
+        self.model.require_obstacle_map = True
+        self.see(1, [observation(x=0.0, z=0.0)])
+        self.model.sim_step()
+        candidate = self.model.candidates[1]
+        members = [drone for drone in self.model.drones if drone.candidate == 1]
+        self.assertEqual(len(members), 2)
+        for drone in members:
+            self.assertIsNotNone(drone.observation_point)
+            drone.position = np.array([
+                drone.observation_point[0], 5.0, drone.observation_point[1]
+            ])
+
+        self.see(1, [observation(x=1.2, z=0.0)])
+        self.assertGreater(candidate["point"][0], .5)
+        self.assertFalse(candidate["votes"])
+        self.assertTrue(all(drone.observation_point is None for drone in members))
+
+        self.model.sim_step()
+        self.assertTrue(all(drone.observation_point is not None for drone in members))
+        self.assertGreaterEqual(
+            math.dist(members[0].observation_point, members[1].observation_point), 6.0
+        )
+
+    def test_two_clear_color_mismatches_at_close_range_release_both_drones(self):
+        self.model.obstacle_map = ObstacleMap.from_payload(obstacle_map_payload(
+            origin_x=-100.0, origin_z=-100.0, width_m=200.0, height_m=200.0
+        ))
+        self.model.require_obstacle_map = True
+        self.see(1, [observation(match=False)])
+        self.assertEqual([drone.state for drone in self.model.drones], ["duda", "duda", "patrullando"])
+        self.see(1, [observation(match=False)])
+        self.assertIn(1, self.model.candidates)
+
+        self.model.sim_step()
+        members = [drone for drone in self.model.drones if drone.candidate == 1]
+        self.assertTrue(all(drone.observation_point is not None for drone in members))
+        for drone in members:
+            drone.position = np.array([
+                drone.observation_point[0], ALTITUD_REVISION_M, drone.observation_point[1]
+            ])
+        self.see(1, [observation(match=False)])
+        self.assertIn(1, self.model.candidates)
+        self.see(1, [observation(match=False)])
+        self.assertFalse(self.model.candidates)
+        self.assertTrue(all(
+            drone.state == "patrullando" and drone.candidate is None
+            for drone in self.model.drones
+        ))
+
+        # The same visible person must not recreate doubt on the next frame.
+        self.see(1, [observation(match=False)])
+        self.assertFalse(self.model.candidates)
+        self.assertEqual([drone.state for drone in self.model.drones],
+                         ["patrullando"] * len(self.model.drones))
+
+        # A later positive color match clears the rejection and can be reviewed.
+        self.see(1, [observation(match=True)])
+        self.assertTrue(self.model.candidates)
+        self.assertEqual(self.model.drones[0].state, "duda")
+
+    def test_rejected_person_who_moves_out_of_suppression_radius_can_be_reviewed(self):
+        self.model.rejected_targets.append({"point": (0.0, 10.0), "seen": self.now})
+        self.see(1, [observation(x=5.0, z=10.0, match=False)])
+        self.assertFalse(self.model.candidates)
+        self.see(1, [observation(x=9.0, z=10.0, match=False)])
+        self.assertTrue(self.model.candidates)
+        self.assertEqual(self.model.drones[0].state, "duda")
+
+    def test_server_profile_cannot_confirm_without_a_valid_obstacle_map(self):
+        self.model.require_obstacle_map = True
+        for drone_id in (1, 2, 1, 2, 1, 2):
+            self.see(drone_id)
+        self.assertFalse(self.model.candidates[1]["votes"])
+        self.assertIsNone(self.model.first_found)
+
     def test_other_person_does_not_confirm_assigned_candidate(self):
         self.see(1)
         self.see(1)
@@ -96,11 +341,20 @@ class CoordinationTests(unittest.TestCase):
         self.see(2, [observation(x=30)])
         self.assertIsNone(self.model.first_found)
 
-    def test_wrong_color_or_invalid_values_do_not_create_candidates(self):
-        for value in (observation(match=False), observation(x=float("nan")),
-                      observation(x=200), observation(confidence=.2)):
-            self.see(1, [value])
-        self.assertEqual(self.model.candidates, {})
+    def test_person_with_other_color_starts_doubt_but_invalid_data_does_not(self):
+        self.see(1, [observation(match=False)])
+        self.assertEqual([drone.state for drone in self.model.drones], ["duda", "duda", "patrullando"])
+
+        model = Coordination({"drones": 3})
+        model.sim_setup()
+        now = [100.0]
+        model.clock = lambda: now[0]
+        model.started = now[0]
+        for value in (observation(x=float("nan")), observation(x=200),
+                      observation(confidence=.2)):
+            now[0] += .1
+            model.observe(1, [value], now[0])
+        self.assertEqual(model.candidates, {})
 
     def test_repeated_and_stale_frames_do_not_count(self):
         self.see(1)
@@ -248,15 +502,15 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
         self.model = Coordination({"drones": 3})
         self.model.sim_setup()
         self.server = Server(self.model, FakeVision())
-        self.listener = await websockets.serve(self.server.camera, "127.0.0.1", 0)
+        self.listener_context = websockets.serve(self.server.camera, "127.0.0.1", 0)
+        self.listener = await self.listener_context.__aenter__()
         self.url = f"ws://127.0.0.1:{self.listener.sockets[0].getsockname()[1]}"
         ok, jpg = cv2.imencode(".jpg", np.zeros((100, 100, 3), np.uint8))
         self.assertTrue(ok)
         self.jpg = jpg.tobytes()
 
     async def asyncTearDown(self):
-        self.listener.close()
-        await self.listener.wait_closed()
+        await self.listener_context.__aexit__(None, None, None)
 
     async def frame(self, socket, drone_id, pose=True):
         if pose:
@@ -265,13 +519,25 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
         return json.loads(await asyncio.wait_for(socket.recv(), 5))
 
     async def test_jpg_and_pose_produce_consensus_over_websocket(self):
+        self.model.obstacle_map = ObstacleMap.from_payload(obstacle_map_payload(
+            origin_x=-100.0, origin_z=-100.0, width_m=200.0, height_m=200.0
+        ))
         async with websockets.connect(self.url) as a, websockets.connect(self.url) as b:
+            response = await self.frame(a, 1)
+            self.assertEqual(response["estado"], "duda")
+            self.model.sim_step()
+            for drone in self.model.drones:
+                if drone.candidate == 1:
+                    drone.position = np.array([
+                        drone.observation_point[0], ALTITUD_REVISION_M,
+                        drone.observation_point[1],
+                    ])
             for _ in range(2):
                 response = await self.frame(a, 1)
                 response = await self.frame(b, 2)
             self.assertTrue(response["detectado"])
             self.assertEqual(response["estado"], "confirmado")
-            self.assertEqual(self.server.frames, 4)
+            self.assertEqual(self.server.frames, 5)
 
     async def test_legacy_jpg_is_detected_but_cannot_vote(self):
         async with websockets.connect(self.url) as socket:
@@ -292,6 +558,60 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue((await self.frame(socket, 1))["localizacion_disponible"])
             self.assertFalse((await self.frame(socket, 1, pose=False))["localizacion_disponible"])
 
+
+class SwarmStateTests(unittest.TestCase):
+    def setUp(self):
+        self.model = Coordination({"drones": 3})
+        self.model.sim_setup()
+        self.server = Server(self.model, FakeVision())
+
+    def test_server_holds_drones_until_map_is_valid(self):
+        state = self.server.build_swarm_state()
+        self.assertFalse(state["navegacion"]["mapa_listo"])
+        self.assertEqual(state["drones"], [])
+        self.assertFalse(state["vision"]["datos_disponibles"])
+
+    def test_valid_map_unlocks_state_and_includes_latest_detection(self):
+        payload = obstacle_map_payload(
+            origin_x=-100.0, origin_z=-100.0, width_m=200.0, height_m=200.0
+        )
+        self.server.accept_obstacle_map(payload)
+        self.server.latest_detections[1] = {"detectado": True, "confianza": .42}
+        state = self.server.build_swarm_state()
+        self.assertTrue(state["navegacion"]["mapa_listo"])
+        self.assertEqual(len(state["drones"]), 3)
+        self.assertEqual(len(state["vision"]["por_dron"]), 3)
+        first = state["vision"]["por_dron"][0]
+        self.assertTrue(first["dato_disponible"])
+        self.assertTrue(first["detectado"])
+        self.assertAlmostEqual(first["confianza"], .42)
+
+    def test_invalid_map_is_rejected_and_keeps_drones_held(self):
+        with self.assertRaisesRegex(ObstacleMapError, "versión"):
+            self.server.accept_obstacle_map(obstacle_map_payload(version=99))
+        self.server.obstacle_map_error = "Mapa rechazado: versión de mapa no compatible"
+        with self.assertRaisesRegex(ObstacleMapError, "no cubren el área de patrullaje"):
+            self.server.accept_obstacle_map(obstacle_map_payload())
+        state = self.server.build_swarm_state()
+        self.assertFalse(state["navegacion"]["mapa_listo"])
+        self.assertEqual(state["drones"], [])
+        self.assertIn("versión", state["navegacion"]["error"])
+
+
+class PortDiagnosticsTests(unittest.TestCase):
+    def test_port_conflict_message_names_profile_and_other_listener(self):
+        message = port_conflict_message(8767, "servidor_enjambre.py")
+        self.assertIn("puerto 8767 ya está ocupado", message)
+        self.assertIn("coordinacion.py", message)
+        self.assertIn("se ejecutan por separado", message)
+
+    def test_preflight_detects_an_already_bound_port(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            port = listener.getsockname()[1]
+            with self.assertRaisesRegex(PortConflictError, f"puerto {port} ya está ocupado"):
+                check_port_available("localhost", port, "coordinacion.py")
 
 @unittest.skipUnless(LOCAL_MODEL.exists(), "Primero descarga el modelo con --preparar-modelo")
 class RealModelTests(unittest.TestCase):

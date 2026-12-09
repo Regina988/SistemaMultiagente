@@ -13,6 +13,7 @@ import json
 import math
 
 import websockets
+from port_utils import PortConflictError, serve_with_port_diagnostic
 
 PUERTO = 8767
 ALTURA_VUELO = 30.0  # metros sobre el suelo (Unity suma la altura del terreno)
@@ -59,10 +60,15 @@ async def simular_enjambre(websocket):
 
 
 async def main():
-    async with websockets.serve(simular_enjambre, "localhost", PUERTO):
+    async with serve_with_port_diagnostic(
+        simular_enjambre, "localhost", PUERTO, "servidor_enjambre.py"
+    ):
         print(f"Servidor de enjambre activo en ws://localhost:{PUERTO}")
         await asyncio.Future()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except PortConflictError as error:
+        print(error)

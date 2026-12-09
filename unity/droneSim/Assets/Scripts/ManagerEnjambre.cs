@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net.WebSockets;
 using System.Text;
 using System.Threading;
@@ -22,6 +23,10 @@ public class DatosDron
     public float y;
     public float z;
     public string estado;
+    public string estado_ruta;
+    public bool mirando_objetivo;
+    public float objetivo_x;
+    public float objetivo_z;
 }
 
 [Serializable]
@@ -36,6 +41,61 @@ public class EstadoEnjambre
 {
     public List<DatosDron> drones;
     public List<EnlaceComunicacion> enlaces;
+    public DatosVision vision;
+    public EstadoNavegacion navegacion;
+}
+
+[Serializable]
+public class DatosVision
+{
+    public int frames;
+    public int visibility_frames;
+    public bool datos_disponibles;
+    public float fps;
+    public float latencia_media_ms;
+    public float coverage_pct;
+    public long covered_samples;
+    public List<DeteccionDron> por_dron;
+}
+
+[Serializable]
+public class DeteccionDron
+{
+    public string id;
+    public bool dato_disponible;
+    public bool detectado;
+    public float confianza;
+}
+
+[Serializable]
+public class EstadoNavegacion
+{
+    public bool mapa_listo;
+    public string error;
+    public string mensaje;
+}
+
+[Serializable]
+public class ObstaculoMapa
+{
+    public float x;
+    public float z;
+    public float radio;
+    public float y_min;
+    public float y_max;
+}
+
+[Serializable]
+public class MensajeMapaObstaculos
+{
+    public string tipo = "mapa_obstaculos";
+    public int version = 1;
+    public float origin_x;
+    public float origin_z;
+    public float width_m;
+    public float height_m;
+    public float cell_size_m = 1f;
+    public List<ObstaculoMapa> obstaculos = new List<ObstaculoMapa>();
 }
 
 /// <summary>
@@ -69,6 +129,8 @@ public class ManagerEnjambre : MonoBehaviour
     private readonly List<LineRenderer> lineas = new List<LineRenderer>();
     private Material materialLineas;
     private byte siguienteIdNumerico = 1;
+    private EstadoEnjambre ultimoEstado;
+    private string errorLocalMapa = "";
 
     private void Awake()
     {
@@ -89,6 +151,7 @@ public class ManagerEnjambre : MonoBehaviour
         {
             await ws.ConnectAsync(new Uri(urlServidor), cts.Token);
             Debug.Log($"ManagerEnjambre conectado a {urlServidor}");
+            await EnviarMapaObstaculos();
             _ = EscucharServidor();
         }
         catch (Exception e)
@@ -115,14 +178,22 @@ public class ManagerEnjambre : MonoBehaviour
             return;
         }
 
+        ultimoEstado = estado;
         ActualizarDrones(estado);
         ActualizarEnlaces(estado);
     }
 
     private void ActualizarDrones(EstadoEnjambre estado)
     {
+        if (estado.navegacion != null && !estado.navegacion.mapa_listo)
+        {
+            foreach (VisualDron visual in dronesActivos.Values)
+                visual.DetenerEnPosicionActual();
+            return;
+        }
         if (estado.drones == null) return;
 
+        var posiciones = new Dictionary<string, Vector3>();
         foreach (DatosDron d in estado.drones)
         {
             Vector3 pos = new Vector3(d.x, d.y, d.z);
@@ -131,9 +202,43 @@ public class ManagerEnjambre : MonoBehaviour
 
             if (!dronesActivos.ContainsKey(d.id))
                 CrearDron(d.id, pos);
-
-            dronesActivos[d.id].ActualizarDatos(pos, d.estado);
+            posiciones[d.id] = pos;
         }
+
+        foreach (DatosDron d in estado.drones)
+        {
+            Vector3 pos = posiciones[d.id];
+            Vector3? objetivo = d.mirando_objetivo
+                ? new Vector3(d.objetivo_x, pos.y, d.objetivo_z)
+                : (Vector3?)null;
+            Vector3? rumboAlternativo = null;
+            if (objetivo.HasValue)
+            {
+                Vector3 diferencia = objetivo.Value - dronesActivos[d.id].transform.position;
+                diferencia.y = 0f;
+                if (diferencia.sqrMagnitude <= 0.01f)
+                    rumboAlternativo = ObtenerRumboDeCompanero(d, estado);
+            }
+            dronesActivos[d.id].ActualizarDatos(pos, d.estado, objetivo, rumboAlternativo);
+        }
+    }
+
+    private Vector3? ObtenerRumboDeCompanero(DatosDron dron, EstadoEnjambre estado)
+    {
+        foreach (DatosDron companero in estado.drones)
+        {
+            if (companero.id == dron.id || !companero.mirando_objetivo ||
+                Mathf.Abs(companero.objetivo_x - dron.objetivo_x) > 0.1f ||
+                Mathf.Abs(companero.objetivo_z - dron.objetivo_z) > 0.1f ||
+                !dronesActivos.TryGetValue(companero.id, out VisualDron visualCompanero))
+                continue;
+
+            Vector3 rumbo = visualCompanero.transform.forward;
+            rumbo.y = 0f;
+            if (rumbo.sqrMagnitude > 0.01f)
+                return rumbo.normalized;
+        }
+        return null;
     }
 
     private void CrearDron(string id, Vector3 pos)
@@ -201,6 +306,257 @@ public class ManagerEnjambre : MonoBehaviour
             lineas.Add(lr);
         }
         return lineas[indice];
+    }
+
+    private async Task EnviarMapaObstaculos()
+    {
+        if (ws == null || ws.State != WebSocketState.Open) return;
+        try
+        {
+            MensajeMapaObstaculos mapa = CrearMapaObstaculos();
+            byte[] bytes = Encoding.UTF8.GetBytes(JsonUtility.ToJson(mapa));
+            await ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text,
+                true, cts.Token);
+            Debug.Log($"Mapa de obstáculos enviado a Python ({mapa.obstaculos.Count} elementos).");
+        }
+        catch (Exception e)
+        {
+            errorLocalMapa = $"No se pudo generar/enviar el mapa de obstáculos: {e.Message}";
+            Debug.LogError(errorLocalMapa);
+        }
+    }
+
+    private MensajeMapaObstaculos CrearMapaObstaculos()
+    {
+        if (terreno == null || terreno.terrainData == null)
+            throw new InvalidOperationException("No hay Terrain activo para generar el mapa.");
+
+        TerrainData datos = terreno.terrainData;
+        Vector3 origen = terreno.transform.position;
+        Vector3 tamano = datos.size;
+        var mapa = new MensajeMapaObstaculos
+        {
+            origin_x = origen.x,
+            origin_z = origen.z,
+            width_m = tamano.x,
+            height_m = tamano.z,
+        };
+
+        TreePrototype[] prototipos = datos.treePrototypes;
+        List<Bounds>[] limitesPrototipo = new List<Bounds>[prototipos.Length];
+        for (int i = 0; i < prototipos.Length; i++)
+        {
+            GameObject prefab = prototipos[i].prefab;
+            if (prefab == null) continue;
+            List<Bounds> colliders = LimitesLocalesCollidersPrefab(prefab);
+            if (colliders.Count > 0) limitesPrototipo[i] = colliders;
+        }
+
+        foreach (TreeInstance arbol in datos.treeInstances)
+        {
+            if (arbol.prototypeIndex < 0 || arbol.prototypeIndex >= limitesPrototipo.Length ||
+                limitesPrototipo[arbol.prototypeIndex] == null) continue;
+            Vector3 baseMundo = terreno.transform.TransformPoint(Vector3.Scale(arbol.position, tamano));
+            Quaternion giro = Quaternion.Euler(0f, arbol.rotation * Mathf.Rad2Deg, 0f);
+            Vector3 escala = new Vector3(arbol.widthScale, arbol.heightScale, arbol.widthScale);
+            foreach (Bounds limites in limitesPrototipo[arbol.prototypeIndex])
+                AgregarObstaculoDeArbol(mapa, limites, baseMundo, giro, escala);
+        }
+
+        foreach (Collider c in FindObjectsByType<Collider>())
+        {
+            if (c == null || !c.enabled || c.isTrigger || c is TerrainCollider ||
+                c.GetComponentInParent<Persona>() != null || c.bounds.size.y <= 0.4f) continue;
+            Bounds b = c.bounds;
+            float suelo = terreno.SampleHeight(b.center) + terreno.transform.position.y;
+            mapa.obstaculos.Add(new ObstaculoMapa
+            {
+                x = b.center.x,
+                z = b.center.z,
+                radio = Mathf.Sqrt(b.extents.x * b.extents.x + b.extents.z * b.extents.z),
+                y_min = b.min.y - suelo,
+                y_max = b.max.y - suelo,
+            });
+        }
+
+        DeduplicarObstaculos(mapa.obstaculos);
+        return mapa;
+    }
+
+    private static List<Bounds> LimitesLocalesCollidersPrefab(GameObject prefab)
+    {
+        var limites = new List<Bounds>();
+        Matrix4x4 raizInversa = prefab.transform.worldToLocalMatrix;
+        foreach (Collider collider in prefab.GetComponentsInChildren<Collider>(true))
+        {
+            if (collider == null || !collider.enabled || collider.isTrigger) continue;
+
+            Bounds local;
+            bool boundsLocales = true;
+            if (collider is BoxCollider caja)
+                local = new Bounds(caja.center, caja.size);
+            else if (collider is SphereCollider esfera)
+                local = new Bounds(esfera.center, Vector3.one * (esfera.radius * 2f));
+            else if (collider is CapsuleCollider capsula)
+            {
+                float diametro = capsula.radius * 2f;
+                Vector3 tamano = Vector3.one * diametro;
+                tamano[capsula.direction] = Mathf.Max(capsula.height, diametro);
+                local = new Bounds(capsula.center, tamano);
+            }
+            else if (collider is CharacterController personaje)
+                local = new Bounds(personaje.center,
+                    new Vector3(personaje.radius * 2f, personaje.height, personaje.radius * 2f));
+            else if (collider is MeshCollider malla && malla.sharedMesh != null)
+                local = malla.sharedMesh.bounds;
+            else
+            {
+                // Para tipos menos comunes, conserva el bounds físico del collider.
+                Bounds mundo = collider.bounds;
+                local = TransformarBounds(mundo, raizInversa);
+                boundsLocales = false;
+            }
+
+            Bounds relativo;
+            if (boundsLocales)
+            {
+                Matrix4x4 matriz = raizInversa * collider.transform.localToWorldMatrix;
+                relativo = TransformarBounds(local, matriz);
+            }
+            else relativo = local;
+
+            if (relativo.size.y > 0.4f) limites.Add(relativo);
+        }
+        return limites;
+    }
+
+    private static Bounds TransformarBounds(Bounds bounds, Matrix4x4 matriz)
+    {
+        bool encontrado = false;
+        Bounds transformado = new Bounds(Vector3.zero, Vector3.zero);
+        for (int corner = 0; corner < 8; corner++)
+        {
+            Vector3 p = new Vector3(
+                (corner & 1) == 0 ? bounds.min.x : bounds.max.x,
+                (corner & 2) == 0 ? bounds.min.y : bounds.max.y,
+                (corner & 4) == 0 ? bounds.min.z : bounds.max.z);
+            p = matriz.MultiplyPoint3x4(p);
+            if (!encontrado) { transformado = new Bounds(p, Vector3.zero); encontrado = true; }
+            else transformado.Encapsulate(p);
+        }
+        return transformado;
+    }
+
+    private static void AgregarObstaculoDeArbol(
+        MensajeMapaObstaculos mapa, Bounds limites, Vector3 baseMundo,
+        Quaternion giro, Vector3 escala)
+    {
+        float minX = float.MaxValue, maxX = float.MinValue;
+        float minY = float.MaxValue, maxY = float.MinValue;
+        float minZ = float.MaxValue, maxZ = float.MinValue;
+        for (int corner = 0; corner < 8; corner++)
+        {
+            Vector3 local = new Vector3(
+                (corner & 1) == 0 ? limites.min.x : limites.max.x,
+                (corner & 2) == 0 ? limites.min.y : limites.max.y,
+                (corner & 4) == 0 ? limites.min.z : limites.max.z);
+            Vector3 mundo = baseMundo + giro * Vector3.Scale(local, escala);
+            minX = Mathf.Min(minX, mundo.x); maxX = Mathf.Max(maxX, mundo.x);
+            minY = Mathf.Min(minY, mundo.y); maxY = Mathf.Max(maxY, mundo.y);
+            minZ = Mathf.Min(minZ, mundo.z); maxZ = Mathf.Max(maxZ, mundo.z);
+        }
+        float centerX = (minX + maxX) * 0.5f;
+        float centerZ = (minZ + maxZ) * 0.5f;
+        float ground = baseMundo.y;
+        mapa.obstaculos.Add(new ObstaculoMapa
+        {
+            x = centerX,
+            z = centerZ,
+            radio = Mathf.Sqrt((maxX - minX) * (maxX - minX) + (maxZ - minZ) * (maxZ - minZ)) * 0.5f,
+            y_min = minY - ground,
+            y_max = maxY - ground,
+        });
+    }
+
+    private static void DeduplicarObstaculos(List<ObstaculoMapa> obstaculos)
+    {
+        var vistos = new HashSet<string>();
+        for (int i = obstaculos.Count - 1; i >= 0; i--)
+        {
+            ObstaculoMapa o = obstaculos[i];
+            string clave = $"{Mathf.RoundToInt(o.x * 10)}:{Mathf.RoundToInt(o.z * 10)}:" +
+                           $"{Mathf.RoundToInt(o.radio * 10)}:{Mathf.RoundToInt(o.y_min * 10)}:" +
+                           $"{Mathf.RoundToInt(o.y_max * 10)}";
+            if (!vistos.Add(clave)) obstaculos.RemoveAt(i);
+        }
+    }
+
+    private void OnGUI()
+    {
+        const float width = 560f;
+        const float height = 248f;
+        GUI.Box(new Rect(18f, 18f, width, height), GUIContent.none);
+        GUILayout.BeginArea(new Rect(32f, 28f, width - 28f, height - 20f));
+        GUILayout.Label("Métricas de la demo", TituloHud());
+
+        DatosVision vision = ultimoEstado != null ? ultimoEstado.vision : null;
+        string cobertura = vision != null && vision.visibility_frames > 0
+            ? $"{vision.coverage_pct:F2}%" : "Sin dato";
+        string fps = vision != null && vision.frames > 0 ? $"{vision.fps:F1}" : "Sin dato";
+        string latencia = vision != null && vision.frames > 0
+            ? $"{vision.latencia_media_ms:F1} ms" : "Sin dato";
+        GUILayout.Label($"Cobertura: {cobertura}     FPS de inferencia: {fps}     Latencia media: {latencia}", TextoHud());
+
+        if (ultimoEstado?.navegacion != null)
+        {
+            string nav = ultimoEstado.navegacion.mapa_listo
+                ? "Mapa de obstáculos listo"
+                : (!string.IsNullOrEmpty(ultimoEstado.navegacion.error)
+                    ? ultimoEstado.navegacion.error
+                    : ultimoEstado.navegacion.mensaje);
+            GUILayout.Label(nav, TextoHud());
+        }
+        if (!string.IsNullOrEmpty(errorLocalMapa))
+        {
+            GUILayout.Label(errorLocalMapa, TextoHud());
+        }
+
+        if (vision?.por_dron != null)
+        {
+            foreach (DeteccionDron deteccion in vision.por_dron)
+            {
+                DatosDron dron = ultimoEstado.drones?.FirstOrDefault(d => d.id == deteccion.id);
+                string estado = dron != null ? dron.estado : "sin conexión";
+                if (dron != null && dron.estado_ruta == "esperando_ruta") estado += " / esperando ruta";
+                string dato = !deteccion.dato_disponible
+                    ? "Sin dato"
+                    : deteccion.detectado
+                        ? $"Persona, confianza {deteccion.confianza:P0}"
+                        : $"Sin detección, confianza {deteccion.confianza:P0}";
+                GUILayout.Label($"{deteccion.id}: {estado} — {dato}", TextoHud());
+            }
+        }
+        GUILayout.EndArea();
+    }
+
+    private static GUIStyle TituloHud()
+    {
+        return new GUIStyle(GUI.skin.label)
+        {
+            fontSize = 20,
+            fontStyle = FontStyle.Bold,
+            normal = { textColor = Color.white },
+        };
+    }
+
+    private static GUIStyle TextoHud()
+    {
+        return new GUIStyle(GUI.skin.label)
+        {
+            fontSize = 15,
+            wordWrap = true,
+            normal = { textColor = Color.white },
+        };
     }
 
     private async Task EscucharServidor()

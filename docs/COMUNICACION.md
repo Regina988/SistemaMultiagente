@@ -4,20 +4,23 @@ Unity y Python se comunican por **WebSockets**. Python es el **servidor** y Unit
 
 | Canal | Puerto | Dirección | Formato | Script en Unity |
 |---|---|---|---|---|
-| Enjambre (demo o coordinación) | `8767` | Python → Unity | JSON (texto) | `ManagerEnjambre.cs` |
+| Enjambre (demo o coordinación) | `8767` | Python → Unity; en coordinación también mapa Unity → Python | JSON (texto) | `ManagerEnjambre.cs` |
 | Cámara | `8766` | Unity → Python, con respuesta | Pose JSON, JPEG y máscara `VIS1` cuando hay terreno | `CamaraWebSocket.cs` |
 
 ```
+ Unity ──(8767, al conectar) mapa de obstáculos ──▶ coordinacion.py
  Unity ──(8766) pose + JPEG + VIS1 ──▶ servidor Python
- Servidor Python ──(8767) posiciones y estados ──▶ Unity: crea y mueve los drones
+ Servidor Python ──(8767) posiciones, estados y métricas ──▶ Unity
 ```
 
-Hay dos perfiles de ejecución y comparten los puertos; no se deben arrancar a la
-vez. El perfil de demostración usa `servidor_enjambre.py` y `servidor_vision.py`:
-simula posiciones y calcula cobertura, pero no detecta personas. El perfil de
-coordinación usa únicamente `python/coordinacion.py`: detecta personas y coordina
-los drones, acumula cobertura y publica sus métricas; no abre el mapa OpenCV del
-perfil demo.
+Hay dos perfiles de ejecución que comparten `8766` y `8767`; no se deben arrancar
+a la vez. Todos los servidores revisan la disponibilidad al abrir el canal y
+convierten un conflicto de bind en un mensaje legible. El perfil de demostración
+usa `servidor_enjambre.py` y `servidor_vision.py`: simula posiciones y calcula
+cobertura, pero no detecta personas. El perfil de coordinación usa únicamente `python/coordinacion.py`:
+detecta personas, coordina los drones, acumula cobertura y publica métricas; no
+abre el mapa OpenCV del perfil demo. Si un puerto está ocupado, el servidor
+indica qué perfil o proceso debe detenerse.
 
 ## Canal 1: Enjambre de prueba (puerto 8767)
 
@@ -41,9 +44,21 @@ Python manda el estado completo del enjambre, idealmente **unas 10 veces por seg
 | `x`, `z` | Posición horizontal en metros. El terreno va de **-100 a 100** en X y en Z (200 × 200 m, centrado en el origen). |
 | `y` | **Altura sobre el suelo** en metros (por ejemplo 30). Unity le suma la altura del terreno. Se puede cambiar a altura absoluta desmarcando *Altura Relativa Al Suelo* en `ManagerEnjambre`. |
 | `estado` | `patrullando` (esfera verde), `duda` (amarilla) o `confirmado` (roja). |
+| `estado_ruta` | `listo` o `esperando_ruta`; indica si el planificador encontró una ruta segura. |
+| `mirando_objetivo`, `objetivo_x`, `objetivo_z` | En coordinación, orienta la cámara del dron hacia el candidato mientras se acerca. |
 | `enlaces` | Pares de drones que se están comunicando. Unity dibuja una línea entre ellos. Puede ir vacío: `[]`. |
 
 Unity mueve cada dron suavemente hacia la posición recibida. Python no necesita mandar rotaciones.
+
+En coordinación, al conectar `ManagerEnjambre` envía una sola vez el mapa
+estático de la escena por 8767. El mensaje tiene `tipo: "mapa_obstaculos"`,
+`version: 1`, origen y tamaño del terreno, resolución de 1 m y una lista
+`obstaculos`; cada elemento lleva `x`, `z`, `radio`, `y_min` y `y_max`. Las
+alturas son relativas al terreno local. Unity deriva el mapa de árboles con
+collider y colliders físicos fijos; excluye terreno, triggers y personas. El
+servidor de coordinación valida el mapa antes de publicar drones. Un mapa
+ausente o inválido deja el enjambre en espera segura. El simulador demo ignora
+este mensaje inicial.
 
 ## Canal 2: Visión (puerto 8766)
 
@@ -83,15 +98,19 @@ Python acumula la unión de las máscaras de todos los drones y capturas. En el 
 
 La primera captura llega dentro de un intervalo de captura desde que se conecta cada cámara. El servidor de prueba publica estados para tres drones, que Unity crea y mueve. OpenCV muestra una ventana por cámara y `Mapa de calor` (cobertura acumulada).
 
-**Respuesta de Python → Unity (JSON).** Unity la muestra en la consola. El perfil
-de demostración devuelve `detectado: false`; el perfil de coordinación devuelve
-las detecciones, la disponibilidad de localización y el estado del consenso.
+**Respuesta de Python → Unity (JSON).** Unity registra la respuesta de cámara en
+la consola y el perfil de coordinación también publica la última detección por
+dron dentro del estado de enjambre. El HUD muestra detección/confianza recientes,
+estado de consenso y cobertura, FPS de inferencia y latencia media. Antes de la
+primera captura muestra “Sin dato”. El perfil de demostración devuelve
+`detectado: false`; el perfil de coordinación devuelve las detecciones, la
+disponibilidad de localización y el estado del consenso.
 
 ```json
 { "id_dron": 2, "detectado": false, "clase": "ninguna", "confianza": 0.0, "latencia_ms": 1.2 }
 ```
 
-> El servidor debe aceptar mensajes grandes: `websockets.serve(..., max_size=None)`. El límite por defecto (1 MB) puede cortar imágenes.
+> El receptor de visión acepta mensajes grandes: `websockets.serve(..., max_size=None)` en el perfil demo y hasta 10 MB en coordinación. La conexión 8767 de coordinación admite mapas de hasta 10 MB.
 
 ## Ejecución local
 

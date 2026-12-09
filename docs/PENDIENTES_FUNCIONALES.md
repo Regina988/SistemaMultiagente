@@ -1,95 +1,40 @@
-# Pendientes para cerrar la integración
+# Cierre de la integración
 
-Este documento registra lo que falta después de conectar la cobertura `VIS1`.
-La guía de presentación se toma como referencia para la demo; no convierte por
-sí sola cada sugerencia en un requisito de software.
+Este documento registra lo que falta para dar por cerrada la demo coordinada
+después de conectar la cobertura `VIS1`. La guía de presentación orienta la
+demo; no convierte por sí sola cada sugerencia en un requisito contractual.
 
-## Estado actual
+## Estado de implementación
 
 - Unity envía pose, JPEG y máscara `VIS1` por WebSocket.
-- El perfil de coordinación detecta personas, reúne votos de varios drones,
-  publica sus estados hacia Unity y acumula cobertura y distancia.
-- Unity muestra posición y estado de cada dron, y las respuestas de cámara se
-  escriben en la consola de Unity.
-- Hay dos perfiles separados: demo de cobertura (`servidor_enjambre.py` y
-  `servidor_vision.py`) y detección/coordinación (`coordinacion.py`). No se
-  ejecutan simultáneamente porque comparten puertos.
+- El perfil final conserva el barrido por franjas de `coordinacion.py`.
+- Una detección dudosa convoca al dron libre más cercano; dos drones en total
+  investigan y el consenso mantiene los umbrales temporales y de confianza.
+- Unity envía un mapa estático de obstáculos. Python valida el mapa y planifica
+  rutas con A*, con espera segura cuando no encuentra ruta.
+- El HUD de Unity muestra cobertura, FPS, latencia y última detección/confianza
+  por dron, además del estado de ruta y del mapa.
+- Los perfiles demo y coordinación conservan 8766/8767, son excluyentes y dan
+  un diagnóstico cuando el puerto solicitado ya está ocupado.
 
-## Pendientes funcionales
+## Pendiente de validación en vivo — P0
 
-### P0 - Mostrar métricas durante la demo
+La implementación y las pruebas con detector controlado deben confirmarse en
+Unity con la escena `Bosque`: conexiones a ambos puertos, recepción del mapa,
+cámaras e IDs, pose/JPEG/`VIS1`, movimiento, apoyo ante una duda, rutas seguras,
+métricas visibles y CSV al cerrar.
 
-La guía pide que la demo funcional muestre métricas en pantalla (sección 1,
-diapositiva 9). No especifica un HUD ni exige que el panel esté dentro de
-Unity. Hoy Unity recibe la respuesta de cobertura, pero la imprime en la
-consola; el estado `vision` del servidor tampoco se representa en la vista.
+**Criterio de aceptación:** Unity compila y la corrida completa termina sin
+errores de protocolo ni contactos físicos en las rutas verificadas. La prueba
+con OpenVINO real depende de la entrega externa del modelo.
 
-**Cambio propuesto:** presentar en la vista de la demo, como overlay de Unity o
-panel de métricas visible junto a la simulación:
+## Dependencia separada: OpenVINO y modelo
 
-- cobertura global acumulada;
-- FPS de inferencia y latencia media;
-- detecciones y estado de consenso por dron.
-
-**Criterio de aceptación:** durante una corrida en vivo, los valores se
-actualizan sin abrir la consola y distinguen claramente “sin dato” de cero.
-La comparación detallada de rendimiento se registra aparte como benchmark.
-
-### P0 - Definir una sola fuente de movimiento para el perfil final
-
-`python/coordinacion.py` utiliza un barrido por franjas y publica sus posiciones
-a Unity. El movimiento Boids/exploración de `swarm_agents/model.py` es otro
-modelo y no controla esos drones en Unity. La demo puede funcionar con el
-barrido actual, pero no debe presentarse como si ambos controladores fueran el
-mismo sistema.
-
-**Decisión requerida para cerrar el alcance:**
-
-1. Conservar el barrido de `coordinacion.py` como controlador del perfil final
-   y documentar Boids/exploración como experimento separado; o
-2. Integrar Boids/exploración en el servidor que recibe visión y envía el
-   estado a Unity.
-
-**Criterio de aceptación:** el perfil elegido tiene un único modelo de estado
-que consume observaciones, decide movimiento y publica las posiciones que se
-ven en Unity. La arquitectura y la demo describen esa misma ruta.
-
-### P1 - Resolver obstáculos físicos
-
-El perfil coordinado mantiene separación entre drones deteniendo movimientos
-que se acercarían demasiado. Unity cuenta y registra contactos con árboles,
-suelo u otros colliders, pero el controlador no evita obstáculos ni recalcula
-una ruta al detectarlos.
-
-**Cambio propuesto:** añadir evitación/replanificación en la capa que controla
-el movimiento, o declarar explícitamente que la evitación de obstáculos queda
-fuera del alcance de esta demo.
-
-**Criterio de aceptación si se implementa:** una ruta que intersecta un
-obstáculo se desvía o se detiene de forma segura, se conserva la separación
-entre drones y el agente puede reanudar el patrullaje. La guía también pide
-explicar qué ocurre ante una colisión inminente (sección 2, casos críticos).
-
-### P0 - Validar el recorrido completo en el entorno compatible
-
-La integración de código está conectada, pero para declarar lista la corrida
-hay que verificar en Unity: conexión a ambos puertos, creación de cámaras con
-IDs correctos, recepción de poses/JPEG/`VIS1`, movimiento, estados, cobertura y
-cierre con CSV. La compilación y esa corrida en vivo no quedaron verificadas.
-
-El entorno disponible en la revisión usa Python 3.13, websockets 17 y OpenCV 5;
-el perfil de coordinación declara websockets `<16`, OpenCV `<4.12` y la guía
-del proyecto recomienda Python 3.11/3.12. Preparar un entorno compatible es
-necesario para ejecutar las pruebas de protocolo sin cambiar los límites de
-dependencias del proyecto.
-
-**Criterio de aceptación:** Unity compila y una corrida de humo con los
-servidores documentados completa el flujo de ida y vuelta sin errores de
-protocolo. La prueba real del detector queda pendiente del modelo OpenVINO.
-
-## Fuera de este backlog
-
-La instalación de OpenVINO y la descarga/exportación del modelo se mantienen
-como los dos pendientes que el equipo ya identificó. Este documento registra
-los demás puntos; no cambia el alcance del modelo ni afirma que la guía sea una
-especificación contractual del socio formador.
+La instalación/preparación del entorno y la descarga/exportación de YOLO11n
+quedan a cargo de otra tarea. El handoff requiere Python 3.11 o 3.12,
+`python/requirements-coordination.txt`, el comando
+`python/coordinacion.py --preparar-modelo` y un directorio de modelo con archivos
+`.xml` y `.bin` en `.venv/models/yolo11n_openvino_model/` o
+`Intel-Drone-Vision/models/yolo11n_openvino_model/`. El servidor también acepta
+`--modelo RUTA`. Consultar [COORDINACION.md](COORDINACION.md) para los pasos y
+las limitaciones de la validación real.

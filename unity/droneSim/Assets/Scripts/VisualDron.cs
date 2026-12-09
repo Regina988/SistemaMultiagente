@@ -20,6 +20,8 @@ public class VisualDron : MonoBehaviour
     public int colisiones;
 
     private Vector3 destino;
+    private Vector3? objetivoMirada;
+    private Vector3? rumboAlternativo;
     private string estadoActual = "";
     private Renderer indicador;
 
@@ -50,10 +52,21 @@ public class VisualDron : MonoBehaviour
         PintarIndicador("patrullando");
     }
 
-    public void ActualizarDatos(Vector3 nuevaPosicion, string nuevoEstado)
+    public void ActualizarDatos(
+        Vector3 nuevaPosicion, string nuevoEstado,
+        Vector3? mirarObjetivo, Vector3? nuevoRumboAlternativo)
     {
         destino = nuevaPosicion;
+        objetivoMirada = mirarObjetivo;
+        rumboAlternativo = nuevoRumboAlternativo;
         if (nuevoEstado != estadoActual) PintarIndicador(nuevoEstado);
+    }
+
+    public void DetenerEnPosicionActual()
+    {
+        destino = transform.position;
+        objetivoMirada = null;
+        rumboAlternativo = null;
     }
 
     private void PintarIndicador(string estado)
@@ -76,8 +89,10 @@ public class VisualDron : MonoBehaviour
         transform.position = Vector3.Lerp(transform.position, destino, Time.deltaTime * velocidadMovimiento);
 
         // Girar solo en horizontal para que la cámara no cambie de inclinación.
-        Vector3 direccion = destino - transform.position;
+        Vector3 direccion = (objetivoMirada.HasValue ? objetivoMirada.Value : destino) - transform.position;
         direccion.y = 0f;
+        if (direccion.sqrMagnitude <= 0.01f && rumboAlternativo.HasValue)
+            direccion = rumboAlternativo.Value;
         if (direccion.sqrMagnitude > 0.01f)
         {
             Quaternion objetivo = Quaternion.LookRotation(direccion);
