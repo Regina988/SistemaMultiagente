@@ -1,6 +1,4 @@
 from __future__ import annotations
-from functools import partial
-from servidor_enjambre import simular_enjambre
 """Vision receiver and AgentPy coverage monitor for Unity camera frames.
 
 Run from ``python/`` with ``python servidor_vision.py``. Unity sends each RGB
@@ -72,8 +70,6 @@ async def recibir_imagenes(websocket):
                         observation.position,
                         observation.packed_mask,
                     )
-                    if not evaluador._live_started:
-                        evaluador.start_live()
                     if primera_mascara_recibida is not None:
                         primera_mascara_recibida.set()
                     posiciones_drones[observation.camera_id] = observation.position
@@ -114,17 +110,6 @@ async def recibir_imagenes(websocket):
             await websocket.send(json.dumps(respuesta))
     except websockets.exceptions.ConnectionClosed:
         print("Cámara de Unity desconectada.")
-
-async def publicar_estado_enjambre(websocket):
-    print("Unity conectado al enjambre.")
-    try:
-        while True:
-            if evaluador is not None:
-                estado = evaluador.get_swarm_state()
-                await websocket.send(json.dumps(estado))
-            await asyncio.sleep(0.1)
-    except websockets.exceptions.ConnectionClosed:
-        print("Unity desconectado del enjambre.")
 
 def coordenada_a_mapa(x: float, z: float) -> tuple[int, int] | None:
     if not (AREA_MIN_M <= x <= AREA_MAX_M and AREA_MIN_M <= z <= AREA_MAX_M):
@@ -355,16 +340,22 @@ async def registrar_pasos():
 
 async def publicar_estado_enjambre(websocket):
     print("Unity conectado al enjambre.")
-
+    loop = asyncio.get_running_loop()
+    siguiente_publicacion = loop.time()
     try:
         while True:
-            if evaluador is not None:
-                estado = evaluador.get_swarm_state()
+            ahora = loop.time()
+            if ahora >= siguiente_publicacion:
+                if evaluador is not None:
+                    estado = evaluador.get_swarm_state()
+                    await websocket.send(json.dumps(estado))
+                siguiente_publicacion = loop.time() + INTERVALO_PUBLICACION_S
 
-                await websocket.send(json.dumps(estado))
-
-            await asyncio.sleep(0.1)
-
+            espera = max(siguiente_publicacion - loop.time(), 0.0)
+            try:
+                await asyncio.wait_for(websocket.recv(), timeout=espera)
+            except asyncio.TimeoutError:
+                pass
     except websockets.exceptions.ConnectionClosed:
         print("Unity desconectado del enjambre.")
 
@@ -396,16 +387,18 @@ async def main():
                 (0.0, 30.0, 0.0),
                 (-25.0, 30.0, 0.0),
                 (25.0, 30.0, 0.0),
-                (0.0, 30.0, 35.0),
             ],
             "step_duration_s": PASO_SIMULACION_S,
         }
     )
     primera_mascara_recibida = asyncio.Event()
+    evaluador.start_live()
     async with (
-    websockets.serve(recibir_imagenes, "localhost",PUERTO,max_size=None),
-    websockets.serve(publicar_estado_enjambre,"localhost", PUERTO_ENJAMBRE,max_size=None)):
-        websockets.serve(partial(simular_enjambre, modelo=evaluador),"localhost",PUERTO_ENJAMBRE,max_size=None)
+        websockets.serve(recibir_imagenes, "localhost", PUERTO, max_size=None),
+        websockets.serve(
+            publicar_estado_enjambre, "localhost", PUERTO_ENJAMBRE, max_size=None
+        ),
+    ):
         print(f"Servidor de visión activo en ws://localhost:{PUERTO}")
         print(f"Servidor de enjambre activo en ws://localhost:{PUERTO_ENJAMBRE}")
         print("Se abrirán las vistas de cámara y el mapa de cobertura acumulada.")
