@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import csv
 import json
 import math
 from pathlib import Path
@@ -10,16 +11,37 @@ import time
 
 import agentpy as ap
 import numpy as np
+from obstacle_navigation import ObstacleMap, ObstacleMapError
+from port_utils import PortConflictError, check_port_available, serve_with_port_diagnostic
 
 ROOT = Path(__file__).resolve().parents[1]
 VISION = ROOT / "Intel-Drone-Vision"
-sys.path.insert(0, str(VISION))
+SWARM_ROOT = ROOT / "swarm_agents"
+BRIDGE_ROOT = ROOT / "agentpy"
+sys.path[:0] = [str(BRIDGE_ROOT), str(SWARM_ROOT), str(VISION)]
+
+from communication.unity_bridge import (  # noqa: E402
+    VISIBILITY_MAGIC,
+    decode_visibility_message,
+)
+from evaluation.coverage import (  # noqa: E402
+    CoverageGrid,
+    SAMPLE_SPACING_M,
+    unpack_visibility_mask,
+)
+from evaluation.metrics import MetricsTracker  # noqa: E402
 
 # Los pesos descargados son locales; .venv ya está excluida de Git.
 LOCAL_MODEL = ROOT / ".venv/models/yolo11n_openvino_model"
 REPO_MODEL = VISION / "models/yolo11n_openvino_model"
 COLORS = {"naranja": "orange", "rojo": "red", "azul": "blue",
           "verde": "green", "amarillo": "yellow", "negro": "black", "blanco": "white"}
+ALTITUD_PATRULLA_M = 30.0
+ALTITUD_REVISION_M = 5.0
+DISTANCIA_REVISION_M = 4.0
+RADIOS_REVISION_M = (DISTANCIA_REVISION_M, 6.0, 8.0, 10.0, 12.0)
+ALPHA_SEGUIMIENTO = 0.5
+MOVIMIENTO_REPLAN_M = 0.5
 
 
 def move_towards(position, target, distance):
@@ -46,6 +68,15 @@ class Drone(ap.Agent):
         self.route = []
         self.waypoint = 0
         self.last_frame = -math.inf
+        self.nav_path = None
+        self.nav_path_index = 0
+        self.nav_goal = None
+        self.nav_altitude = None
+        self.nav_retry_at = 0.0
+        self.navigation_status = "listo"
+        self.observation_point = None
+        self.observation_anchor = None
+        self.observation_retry_at = 0.0
 
 
 class Coordination(ap.Model):
@@ -64,8 +95,11 @@ class Coordination(ap.Model):
         self.vote_ttl = 3.0
         self.timeout = 30.0
         self.candidates = {}
+        self.rejected_targets = []
         self.next_candidate = 1
         self.first_found = None
+        self.obstacle_map = None
+        self.require_obstacle_map = False
         self.drones = ap.AgentList(self, count, Drone)
         self.by_id = {}
         width = 180 / count
@@ -76,7 +110,7 @@ class Coordination(ap.Model):
             # Cada dron recorre su franja; las rutas no se cruzan entre franjas.
             for row, z in enumerate(range(-90, 91, 20)):
                 xs = (left, right) if row % 2 == 0 else (right, left)
-                drone.route.extend(np.array([x, 30., z]) for x in xs)
+                drone.route.extend(np.array([x, ALTITUD_PATRULLA_M, z]) for x in xs)
             drone.position = drone.route[0].copy()
             drone.waypoint = 1
             self.by_id[drone.drone_id] = drone
@@ -84,12 +118,25 @@ class Coordination(ap.Model):
     def assign(self, drone, candidate_id):
         drone.candidate = candidate_id
         drone.state = "duda"
+        self._reset_navigation(drone)
+
+    @staticmethod
+    def _reset_navigation(drone):
+        drone.nav_path = None
+        drone.nav_path_index = 0
+        drone.nav_goal = None
+        drone.nav_altitude = None
+        drone.nav_retry_at = 0.0
+        drone.navigation_status = "listo"
+        drone.observation_point = None
+        drone.observation_anchor = None
+        drone.observation_retry_at = 0.0
 
     def observe(self, drone_id, observations, captured):
-        """Recibe candidatos con x/z, confianza y coincidencia de ropa.
+        """Sigue personas visibles y reserva el consenso para la revisión cercana.
 
         captured es el reloj monotónico del servidor al recibir la pose del frame.
-        Un frame repetido, viejo o sin coincidencia nunca aporta un voto.
+        Un frame repetido, viejo o sin persona proyectable nunca aporta un voto.
         """
         now = self.clock()
         drone = self.by_id[drone_id]
@@ -97,41 +144,144 @@ class Coordination(ap.Model):
             return
         drone.last_frame = captured
         self.expire(now)
-        valid = [o for o in observations if o.get("match") and
-                 all(math.isfinite(o[k]) for k in ("x", "z", "confidence", "color_score")) and
-                 abs(o["x"]) <= 100 and abs(o["z"]) <= 100 and
-                 .35 <= o["confidence"] <= 1 and .10 <= o["color_score"] <= 1]
-        if drone.candidate is not None:
-            candidate = self.candidates[drone.candidate]
-            valid = [o for o in valid if math.dist((o["x"], o["z"]), candidate["point"]) <= self.radius]
-        if not valid:
-            if drone.candidate is not None:
-                self.candidates[drone.candidate]["votes"].pop(drone_id, None)
+        projected = [
+            o for o in observations
+            if all(math.isfinite(o[k]) for k in ("x", "z", "confidence", "color_score"))
+            and abs(o["x"]) <= 100 and abs(o["z"]) <= 100
+            and .35 <= o["confidence"] <= 1 and 0 <= o["color_score"] <= 1
+        ]
+        candidate_id = drone.candidate
+        nearby = projected
+        if candidate_id is not None:
+            candidate = self.candidates[candidate_id]
+            nearby = [
+                o for o in projected
+                if math.dist((o["x"], o["z"]), candidate["point"]) <= self.radius
+            ]
+        if not nearby:
+            if candidate_id is not None:
+                candidate = self.candidates[candidate_id]
+                candidate["votes"].pop(drone_id, None)
+                candidate.setdefault("rejections", {}).pop(drone_id, None)
             return
-        observation = max(valid, key=lambda o: o["confidence"] * o["color_score"])
+
+        # Un candidato empieza con cualquier persona suficientemente clara. La
+        # coincidencia de color se comprueba desde el punto cercano, no mientras
+        # el dron aún mira desde la altura de patrulla.
+        observation = max(
+            nearby,
+            key=lambda o: (
+                bool(o.get("match")) and o["color_score"] >= .10,
+                o["confidence"],
+                o["color_score"],
+            ),
+        )
         point = (observation["x"], observation["z"])
         if drone.candidate is None:
+            rejected = min(
+                self.rejected_targets,
+                key=lambda item: math.dist(point, item["point"]),
+                default=None,
+            )
+            if rejected is not None and math.dist(point, rejected["point"]) <= 8.0:
+                if bool(observation.get("match")) and observation["color_score"] >= .10:
+                    self.rejected_targets.remove(rejected)
+                else:
+                    rejected["seen"] = now
+                    return
             matches = [(math.dist(point, c["point"]), key) for key, c in self.candidates.items()
                        if math.dist(point, c["point"]) <= self.radius]
             if matches:
                 candidate_id = min(matches)[1]
+                members = [d for d in self.drones if d.candidate == candidate_id]
+                # A detection from a third drone must not enlarge the two-drone
+                # investigation or change which pair is responsible for consensus.
+                if len(members) >= 2:
+                    return
             else:
                 candidate_id = self.next_candidate
                 self.next_candidate += 1
                 self.candidates[candidate_id] = {
                     "point": point, "created": now, "seen": now,
-                    "votes": {}, "confirmed": False, "leader": drone_id,
+                    "votes": {}, "rejections": {},
+                    "confirmed": False, "leader": drone_id,
                 }
             self.assign(drone, candidate_id)
-        candidate = self.candidates[drone.candidate]
+        candidate_id = drone.candidate
+        candidate = self.candidates[candidate_id]
         candidate["seen"] = now
-        previous = candidate["votes"].get(drone_id)
-        high = observation["confidence"] >= .65 and observation["color_score"] >= .20
-        streak = previous[1] + 1 if previous and captured - previous[0] <= self.vote_ttl else 1
-        if high:
-            candidate["votes"][drone_id] = (captured, streak)
-        else:
+
+        old_point = tuple(candidate["point"])
+        tracked_point = tuple(
+            old + ALPHA_SEGUIMIENTO * (new - old)
+            for old, new in zip(old_point, point)
+        )
+        movimiento_objetivo = math.dist(old_point, tracked_point) >= MOVIMIENTO_REPLAN_M
+        if movimiento_objetivo:
+            candidate["votes"].clear()
+        for member in self.drones:
+            if member.candidate != candidate_id:
+                continue
+            # Compare with the position used for the last plan so slow movement accumulates.
+            movimiento_desde_plan = (
+                member.observation_anchor is not None
+                and math.dist(member.observation_anchor, tracked_point) >= MOVIMIENTO_REPLAN_M
+            )
+            if movimiento_objetivo or movimiento_desde_plan:
+                self._reset_navigation(member)
+        candidate["point"] = tracked_point
+
+        at_review_point = False
+        if self.obstacle_map is not None:
+            review_point = drone.observation_point
+            at_review_point = (
+                review_point is not None
+                and abs(float(drone.position[1]) - ALTITUD_REVISION_M) <= .5
+                and math.dist(
+                    (float(drone.position[0]), float(drone.position[2])),
+                    review_point,
+                ) <= .5
+            )
+        elif not self.require_obstacle_map:
+            # Mantener el modo unitario sin mapa para las pruebas abstractas.
+            at_review_point = True
+
+        is_target = bool(observation.get("match")) and observation["color_score"] >= .10
+        if not is_target:
             candidate["votes"].pop(drone_id, None)
+            clear_mismatch = (
+                not observation.get("match")
+                and observation["confidence"] >= .65
+                and observation["color_score"] >= .20
+            )
+            if at_review_point and clear_mismatch:
+                rejections = candidate.setdefault("rejections", {})
+                previous = rejections.get(drone_id)
+                streak = (
+                    previous[1] + 1
+                    if previous and captured - previous[0] <= self.vote_ttl
+                    else 1
+                )
+                if streak >= 2:
+                    self._reject_candidate(candidate_id, now)
+                else:
+                    rejections[drone_id] = (captured, streak)
+            else:
+                candidate.setdefault("rejections", {}).pop(drone_id, None)
+        else:
+            candidate.setdefault("rejections", {}).pop(drone_id, None)
+            previous = candidate["votes"].get(drone_id)
+            high = observation["confidence"] >= .65 and observation["color_score"] >= .20
+            streak = previous[1] + 1 if previous and captured - previous[0] <= self.vote_ttl else 1
+            if at_review_point and high:
+                candidate["votes"][drone_id] = (captured, streak)
+            else:
+                # Detecciones durante la aproximación no sirven como confirmación.
+                candidate["votes"].pop(drone_id, None)
+
+        if candidate_id not in self.candidates:
+            return
+        candidate = self.candidates[candidate_id]
         voters = [key for key, (stamp, hits) in candidate["votes"].items()
                   if now - stamp <= self.vote_ttl and hits >= 2]
         if len(voters) >= 2:
@@ -148,19 +298,148 @@ class Coordination(ap.Model):
                 helper = min(available, key=lambda d: math.dist(d.position[[0, 2]], point))
                 self.assign(helper, drone.candidate)
 
+    def _release_candidate(self, candidate_id):
+        if candidate_id not in self.candidates:
+            return
+        del self.candidates[candidate_id]
+        for member in self.drones:
+            if member.candidate == candidate_id:
+                member.candidate = None
+                member.state = "patrullando"
+                self._reset_navigation(member)
+
+    def _reject_candidate(self, candidate_id, now):
+        candidate = self.candidates.get(candidate_id)
+        if candidate is None:
+            return
+        point = tuple(candidate["point"])
+        rejected = next((item for item in self.rejected_targets
+                         if math.dist(point, item["point"]) <= 8.0), None)
+        if rejected is None:
+            self.rejected_targets.append({"point": point, "seen": now})
+        else:
+            rejected.update(point=point, seen=now)
+        self._release_candidate(candidate_id)
+
     def expire(self, now):
+        self.rejected_targets = [
+            item for item in self.rejected_targets if now - item["seen"] <= 8
+        ]
         for key, candidate in list(self.candidates.items()):
             if candidate["confirmed"]:
                 continue  # Hallazgo registrado; requiere reiniciar para otra misión.
             if now - candidate["seen"] > 8 or now - candidate["created"] > self.timeout:
-                for drone in self.drones:
-                    if drone.candidate == key:
-                        drone.candidate = None
-                        drone.state = "patrullando"
-                del self.candidates[key]
+                self._release_candidate(key)
+
+    def _navigate(self, drone, goal_xz, altitude, now):
+        """Follow an A* path, retaining the 3D command interface to Unity."""
+        current = drone.position
+        current_xz = (float(current[0]), float(current[2]))
+        if abs(float(current[1]) - altitude) > .2:
+            obstacle_map = self.obstacle_map
+            if obstacle_map is not None and not obstacle_map.vertical_clear(
+                current_xz[0], current_xz[1], float(current[1]), altitude
+            ):
+                drone.navigation_status = "esperando_ruta"
+                return current.copy()
+            drone.navigation_status = "listo"
+            drone.nav_path = None
+            drone.nav_goal = None
+            return move_towards(current, np.array([current[0], altitude, current[2]]), self.speed * self.dt)
+
+        if self.obstacle_map is None:
+            drone.navigation_status = "listo"
+            return move_towards(current, np.array([goal_xz[0], altitude, goal_xz[1]]), self.speed * self.dt)
+
+        goal = (float(goal_xz[0]), float(goal_xz[1]))
+        changed_goal = (
+            drone.nav_goal is None
+            or math.dist(drone.nav_goal, goal) > .5
+            or drone.nav_altitude != altitude
+        )
+        if changed_goal:
+            drone.nav_goal = goal
+            drone.nav_altitude = altitude
+            drone.nav_path = None
+            drone.nav_retry_at = 0.0
+
+        if drone.nav_path is None:
+            if now < drone.nav_retry_at:
+                drone.navigation_status = "esperando_ruta"
+                return current.copy()
+            path = self.obstacle_map.find_path(current_xz, goal, altitude)
+            if path is None:
+                drone.navigation_status = "esperando_ruta"
+                drone.nav_retry_at = now + 1.0
+                return current.copy()
+            drone.nav_path = path
+            drone.nav_path_index = 1 if len(path) > 1 else 0
+
+        points = drone.nav_path
+        while drone.nav_path_index < len(points) and math.dist(
+            current_xz, points[drone.nav_path_index]
+        ) < .3:
+            drone.nav_path_index += 1
+        if drone.nav_path_index >= len(points):
+            drone.navigation_status = "listo"
+            return current.copy()
+        drone.navigation_status = "listo"
+        target_x, target_z = points[drone.nav_path_index]
+        return move_towards(
+            current, np.array([target_x, altitude, target_z]), self.speed * self.dt
+        )
 
     def step(self):
-        self.expire(self.clock())
+        now = self.clock()
+        self.expire(now)
+        if self.require_obstacle_map and self.obstacle_map is None:
+            for drone in self.drones:
+                drone.navigation_status = "esperando_ruta"
+            return
+
+        if self.obstacle_map is not None:
+            for candidate_id in self.candidates:
+                members = sorted(
+                    (drone for drone in self.drones if drone.candidate == candidate_id),
+                    key=lambda drone: drone.drone_id,
+                )
+                reserved_points = []
+                for member in members:
+                    if member.observation_point is not None and any(
+                        math.dist(member.observation_point, point) < self.separation
+                        for point in reserved_points
+                    ):
+                        member.observation_point = None
+                        member.observation_anchor = None
+                    if member.observation_point is None and now >= member.observation_retry_at:
+                        candidate = self.candidates[candidate_id]
+                        travel_altitude = (
+                            ALTITUD_REVISION_M
+                            if abs(float(member.position[1]) - ALTITUD_REVISION_M) <= .5
+                            else ALTITUD_PATRULLA_M
+                        )
+                        for radius in RADIOS_REVISION_M:
+                            member.observation_point = self.obstacle_map.observation_point(
+                                (float(candidate["point"][0]), float(candidate["point"][1])),
+                                (float(member.position[0]), float(member.position[2])),
+                                approach_altitude=ALTITUD_PATRULLA_M,
+                                observation_altitude=ALTITUD_REVISION_M,
+                                radius=radius,
+                                avoid_points=reserved_points,
+                                min_point_separation=self.separation,
+                                travel_altitude=travel_altitude,
+                            )
+                            if member.observation_point is not None:
+                                member.observation_anchor = (
+                                    float(candidate["point"][0]),
+                                    float(candidate["point"][1]),
+                                )
+                                break
+                        if member.observation_point is None:
+                            member.observation_retry_at = now + 1.0
+                    if member.observation_point is not None:
+                        reserved_points.append(member.observation_point)
+
         current = [drone.position.copy() for drone in self.drones]
         proposed = []
         for drone in self.drones:
@@ -176,16 +455,55 @@ class Coordination(ap.Model):
                         drone.waypoint = 0
                     drone.waypoint += 1
                     target = drone.route[drone.waypoint]
+                if self.obstacle_map is not None:
+                    proposed.append(self._navigate(
+                        drone, (target[0], target[2]), ALTITUD_PATRULLA_M, now
+                    ))
+                    continue
             else:
                 point = np.array(self.candidates[drone.candidate]["point"])
+                if self.obstacle_map is not None:
+                    if drone.observation_point is None:
+                        drone.navigation_status = "esperando_ruta"
+                        proposed.append(drone.position.copy())
+                        continue
+                    horizontal_distance = math.dist(
+                        (float(drone.position[0]), float(drone.position[2])),
+                        drone.observation_point,
+                    )
+                    if horizontal_distance > .5:
+                        travel_altitude = (
+                            ALTITUD_REVISION_M
+                            if abs(float(drone.position[1]) - ALTITUD_REVISION_M) <= .5
+                            else ALTITUD_PATRULLA_M
+                        )
+                        proposed.append(self._navigate(
+                            drone, drone.observation_point, travel_altitude, now
+                        ))
+                        continue
+                    if abs(float(drone.position[1]) - ALTITUD_REVISION_M) > .2:
+                        if self.obstacle_map.vertical_clear(
+                            drone.observation_point[0], drone.observation_point[1],
+                            float(drone.position[1]), ALTITUD_REVISION_M,
+                        ):
+                            proposed.append(move_towards(
+                                drone.position, np.array([drone.observation_point[0], ALTITUD_REVISION_M,
+                                                          drone.observation_point[1]]),
+                                self.speed * self.dt,
+                            ))
+                        else:
+                            drone.navigation_status = "esperando_ruta"
+                            proposed.append(drone.position.copy())
+                        continue
+                    proposed.append(drone.position.copy())
+                    continue
                 away = drone.position[[0, 2]] - point
                 length = np.linalg.norm(away)
-                # A 20 m de altura y unos 16 m de distancia, la cámara inclinada
-                # 50 grados del prefab puede volver a observar a la persona.
-                # Si ya está cerca, conservar X/Z evita alejarse y girar la cámara.
-                offset = away / length * min(16, length) if length else np.zeros(2)
+                # La cámara inclinada unos 50 grados encuadra a la persona desde
+                # una órbita de 4 m cuando el dron está a 5 m del suelo.
+                offset = away / length * min(DISTANCIA_REVISION_M, length) if length else np.zeros(2)
                 x, z = np.clip(point + offset, -95, 95)
-                target = np.array([x, 20., z])
+                target = np.array([x, ALTITUD_REVISION_M, z])
             proposed.append(move_towards(drone.position, target, self.speed * self.dt))
         # Detener movimientos conflictivos. Repetir porque una detención puede
         # afectar a otro dron que esperaba que su vecino avanzara.
@@ -207,7 +525,13 @@ class Coordination(ap.Model):
             links.extend({"origen": f"MAV_{candidate['leader']}", "destino": f"MAV_{d.drone_id}"}
                          for d in self.drones if d.candidate == key and d.drone_id != candidate["leader"])
         return {"drones": [{"id": f"MAV_{d.drone_id}", "x": float(d.position[0]),
-                            "y": float(d.position[1]), "z": float(d.position[2]), "estado": d.state}
+                            "y": float(d.position[1]), "z": float(d.position[2]), "estado": d.state,
+                            "estado_ruta": d.navigation_status,
+                            "mirando_objetivo": d.candidate is not None,
+                            "objetivo_x": (float(self.candidates[d.candidate]["point"][0])
+                                           if d.candidate is not None else 0.0),
+                            "objetivo_z": (float(self.candidates[d.candidate]["point"][1])
+                                           if d.candidate is not None else 0.0)}
                            for d in self.drones], "enlaces": links,
                 "tiempo_hasta_hallazgo_s": self.first_found}
 
@@ -252,33 +576,194 @@ class Vision:
 class Server:
     def __init__(self, model, vision):
         self.model = model
+        self.model.require_obstacle_map = True
         self.vision = vision
+        self.coverage = CoverageGrid()
+        self.metrics = MetricsTracker(model.dt)
         self.inference_lock = asyncio.Lock()
         self.clients = 0
+        self.obstacle_map_error = None
         self.frames = 0
+        self.visibility_frames = 0
+        self.simulation_steps = 0
         self.total_latency = 0.
         self.started = time.monotonic()
+        self.latest_detections = {}
+
+    def record_visibility(self, message):
+        observation = decode_visibility_message(message)
+        if observation.camera_id not in self.model.by_id:
+            raise ValueError(f"ID de dron desconocido en VIS1: {observation.camera_id}")
+
+        mask = unpack_visibility_mask(observation.packed_mask)
+        visible_area_m2 = self.coverage.update_visibility(
+            observation.camera_id, mask
+        )
+        distance_delta_m = self.metrics.observe_camera(
+            observation.camera_id,
+            observation.position,
+            visible_area_m2,
+        )
+        self.visibility_frames += 1
+        return {
+            **self.coverage_summary(),
+            "drone_id": observation.camera_id,
+            "frame_visible_area_m2": visible_area_m2,
+            "distance_delta_m": distance_delta_m,
+        }
+
+    def coverage_summary(self):
+        return {
+            "coverage_pct": round(self.coverage.coverage_pct, 4),
+            "covered_samples": self.coverage.observed_samples,
+            "covered_area_m2": (
+                self.coverage.observed_samples * SAMPLE_SPACING_M**2
+            ),
+            "total_area_m2": self.coverage.total_area_m2,
+            "distance_total_m": round(self.metrics.distance_total_m, 3),
+            "elapsed_sim_s": round(self.simulation_steps * self.model.dt, 3),
+            "visible_area_by_drone_m2": {
+                drone_id: self.coverage.visible_area_for_drone_m2(drone_id)
+                for drone_id in sorted(self.model.by_id)
+            },
+        }
+
+    def save_metrics(self, results_dir=None):
+        if results_dir is None:
+            results_dir = ROOT / "agentpy" / "results"
+        results_dir = Path(results_dir)
+        results_dir.mkdir(parents=True, exist_ok=True)
+
+        coverage_fields = (
+            "coverage_pct",
+            "covered_samples",
+            "covered_area_m2",
+            "total_area_m2",
+            "distance_total_m",
+            "elapsed_sim_s",
+            "camera_frames",
+            "visibility_frames",
+        )
+        with (results_dir / "coverage_metrics.csv").open(
+            "w", newline="", encoding="utf-8"
+        ) as output:
+            writer = csv.DictWriter(output, fieldnames=coverage_fields)
+            writer.writeheader()
+            summary = self.coverage_summary()
+            row = {key: summary[key] for key in coverage_fields if key in summary}
+            row.update({
+                "camera_frames": self.frames,
+                "visibility_frames": self.visibility_frames,
+            })
+            writer.writerow(row)
+
+        drone_fields = (
+            "drone_id",
+            "distance_traveled_m",
+            "visible_area_m2",
+            "visible_area_total_m2",
+        )
+        distances = self.metrics.distances_by_drone_m
+        with (results_dir / "drone_metrics.csv").open(
+            "w", newline="", encoding="utf-8"
+        ) as output:
+            writer = csv.DictWriter(output, fieldnames=drone_fields)
+            writer.writeheader()
+            for drone_id in sorted(self.model.by_id):
+                writer.writerow({
+                    "drone_id": f"MAV_{drone_id}",
+                    "distance_traveled_m": round(distances.get(drone_id, 0.0), 3),
+                    "visible_area_m2": self.metrics.visible_area_by_drone_m2.get(drone_id, 0.0),
+                    "visible_area_total_m2": self.coverage.visible_area_for_drone_m2(drone_id),
+                })
+        print(f"Métricas de coordinación y cobertura guardadas en {results_dir}")
+
+    def accept_obstacle_map(self, payload):
+        obstacle_map = ObstacleMap.from_payload(payload)
+        required_min, required_max = -92.0, 92.0
+        if (
+            obstacle_map.origin_x > required_min
+            or obstacle_map.origin_z > required_min
+            or obstacle_map.origin_x + obstacle_map.width_m < required_max
+            or obstacle_map.origin_z + obstacle_map.height_m < required_max
+        ):
+            raise ObstacleMapError(
+                "los límites del mapa no cubren el área de patrullaje con margen de seguridad"
+            )
+        self.model.obstacle_map = obstacle_map
+        self.obstacle_map_error = None
+        for drone in self.model.drones:
+            self.model._reset_navigation(drone)
+        return obstacle_map
+
+    def build_swarm_state(self):
+        ready = self.model.obstacle_map is not None
+        state = self.model.snapshot()
+        if not ready:
+            # Do not instantiate or move drones until Unity's map is validated.
+            state["drones"] = []
+            state["enlaces"] = []
+        state["navegacion"] = {
+            "mapa_listo": ready,
+            "error": self.obstacle_map_error or "",
+            "mensaje": "" if ready else "Esperando un mapa de obstáculos válido de Unity.",
+        }
+        state["vision"] = {
+            "frames": self.frames,
+            "fps": round(self.frames / max(.001, time.monotonic() - self.started), 2),
+            "latencia_media_ms": round(self.total_latency / max(1, self.frames), 2),
+            "por_dron": [
+                {
+                    "id": f"MAV_{drone_id}",
+                    "dato_disponible": drone_id in self.latest_detections,
+                    "detectado": self.latest_detections.get(drone_id, {}).get("detectado", False),
+                    "confianza": self.latest_detections.get(drone_id, {}).get("confianza", 0.0),
+                }
+                for drone_id in sorted(self.model.by_id)
+            ],
+            "datos_disponibles": self.frames > 0 or self.visibility_frames > 0,
+            "visibility_frames": self.visibility_frames,
+            **self.coverage_summary(),
+        }
+        return state
+
+    async def publish_swarm(self, websocket):
+        from websockets.exceptions import ConnectionClosed
+        try:
+            while True:
+                await websocket.send(json.dumps(self.build_swarm_state()))
+                await asyncio.sleep(self.model.dt)
+        except ConnectionClosed:
+            pass
 
     async def swarm(self, websocket):
         from websockets.exceptions import ConnectionClosed
         self.clients += 1
+        publisher = asyncio.create_task(self.publish_swarm(websocket))
         try:
-            while True:
-                state = self.model.snapshot()
-                state["vision"] = {"frames": self.frames,
-                                   "fps": round(self.frames / max(.001, time.monotonic() - self.started), 2),
-                                   "latencia_media_ms": round(self.total_latency / max(1, self.frames), 2)}
-                await websocket.send(json.dumps(state))
-                await asyncio.sleep(self.model.dt)
+            async for message in websocket:
+                if not isinstance(message, str):
+                    continue
+                try:
+                    payload = json.loads(message)
+                    if isinstance(payload, dict) and payload.get("tipo") == "mapa_obstaculos":
+                        self.accept_obstacle_map(payload)
+                except (ValueError, TypeError, KeyError, ObstacleMapError) as error:
+                    self.model.obstacle_map = None
+                    self.obstacle_map_error = f"Mapa rechazado: {error}"
+                    print(self.obstacle_map_error)
         except ConnectionClosed:
             pass
         finally:
+            publisher.cancel()
+            await asyncio.gather(publisher, return_exceptions=True)
             self.clients -= 1
 
     async def tick(self):
         while True:
             if self.clients:
                 self.model.sim_step()
+                self.simulation_steps += 1
             await asyncio.sleep(self.model.dt)
 
     async def camera(self, websocket):
@@ -296,6 +781,20 @@ class Server:
                             pose, captured = data, time.monotonic()
                     except (ValueError, AttributeError):
                         pass
+                    continue
+                if message.startswith(VISIBILITY_MAGIC):
+                    try:
+                        coverage = self.record_visibility(message)
+                    except (ValueError, IndexError) as error:
+                        await websocket.send(json.dumps({
+                            "tipo": "cobertura",
+                            "error": str(error),
+                        }))
+                        continue
+                    await websocket.send(json.dumps({
+                        "tipo": "cobertura",
+                        **coverage,
+                    }))
                     continue
                 if len(message) < 2 or message[0] not in self.model.by_id:
                     await websocket.send(json.dumps({"error": "Paquete o id_dron inválido"}))
@@ -331,10 +830,15 @@ class Server:
                 latency = (time.monotonic() - started) * 1000
                 self.frames += 1
                 self.total_latency += latency
+                confidence = max((d["confidence"] for d in detections), default=0)
+                self.latest_detections[drone_id] = {
+                    "detectado": bool(detections),
+                    "confianza": round(float(confidence), 4),
+                }
                 await websocket.send(json.dumps({
                     "id_dron": drone_id, "detectado": bool(detections),
                     "clase": "persona" if detections else "ninguna",
-                    "confianza": max((d["confidence"] for d in detections), default=0),
+                    "confianza": confidence,
                     "latencia_ms": round(latency, 2), "detecciones": detections,
                     "estado": self.model.by_id[drone_id].state,
                     "localizacion_disponible": bool(frame_pose),
@@ -352,17 +856,26 @@ def prepare_model():
 
 
 async def serve(args):
-    import websockets
+    check_port_available("localhost", 8767, "coordinacion.py")
+    check_port_available("localhost", 8766, "coordinacion.py")
     model = Coordination({"drones": args.drones})
     model.sim_setup()
     server = Server(model, Vision(args.modelo, args.color))
     # Calentar OpenVINO antes de recibir imágenes de Unity.
     await asyncio.to_thread(server.vision.detect, np.zeros((640, 640, 3), np.uint8))
-    async with websockets.serve(server.swarm, "localhost", 8767), websockets.serve(
-        server.camera, "localhost", 8766, max_size=10 * 1024 * 1024, max_queue=2
+    async with serve_with_port_diagnostic(
+        server.swarm, "localhost", 8767, "coordinacion.py",
+        max_size=10 * 1024 * 1024, max_queue=2,
     ):
-        print(f"Coordinación :8767 | Visión :8766 | Ropa: {args.color}. Inicia Unity.")
-        await server.tick()
+        async with serve_with_port_diagnostic(
+            server.camera, "localhost", 8766, "coordinacion.py",
+            max_size=10 * 1024 * 1024, max_queue=2,
+        ):
+            print(f"Coordinación :8767 | Visión :8766 | Ropa: {args.color}. Inicia Unity.")
+            try:
+                await server.tick()
+            finally:
+                server.save_metrics()
 
 
 def main():
@@ -377,6 +890,11 @@ def main():
         return
     if not 3 <= args.drones <= 12:
         parser.error("--drones debe estar entre 3 y 12")
+    try:
+        check_port_available("localhost", 8767, "coordinacion.py")
+        check_port_available("localhost", 8766, "coordinacion.py")
+    except PortConflictError as error:
+        parser.error(str(error))
     if not args.modelo.is_dir() or not list(args.modelo.glob("*.xml")) or not list(args.modelo.glob("*.bin")):
         parser.error("No existe el modelo OpenVINO. Ejecuta primero con --preparar-modelo.")
     args.color = COLORS.get(args.color, args.color)
@@ -384,6 +902,8 @@ def main():
         asyncio.run(serve(args))
     except KeyboardInterrupt:
         pass
+    except PortConflictError as error:
+        parser.error(str(error))
 
 
 if __name__ == "__main__":

@@ -1,9 +1,10 @@
-from __future__ import annotations
 """Vision receiver and AgentPy coverage monitor for Unity camera frames.
 
 Run from ``python/`` with ``python servidor_vision.py``. Unity sends each RGB
 frame in the existing format and follows it with a VIS1 ground-visibility packet.
 """
+
+from __future__ import annotations
 
 
 
@@ -16,6 +17,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import websockets
+from port_utils import PortConflictError, serve_with_port_diagnostic
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -65,6 +67,8 @@ async def recibir_imagenes(websocket):
                     observation = decode_visibility_message(mensaje)
                     if evaluador is None:
                         continue
+                    if not evaluador._live_started:
+                        evaluador.start_live()
                     evaluador.queue_camera_observation(
                         observation.camera_id,
                         observation.position,
@@ -394,9 +398,19 @@ async def main():
     primera_mascara_recibida = asyncio.Event()
     evaluador.start_live()
     async with (
-        websockets.serve(recibir_imagenes, "localhost", PUERTO, max_size=None),
-        websockets.serve(
-            publicar_estado_enjambre, "localhost", PUERTO_ENJAMBRE, max_size=None
+        serve_with_port_diagnostic(
+            recibir_imagenes,
+            "localhost",
+            PUERTO,
+            "servidor_vision.py",
+            max_size=None,
+        ),
+        serve_with_port_diagnostic(
+            publicar_estado_enjambre,
+            "localhost",
+            PUERTO_ENJAMBRE,
+            "servidor_vision.py",
+            max_size=None,
         ),
     ):
         print(f"Servidor de visión activo en ws://localhost:{PUERTO}")
@@ -416,4 +430,7 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except PortConflictError as error:
+        print(error)

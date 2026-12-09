@@ -435,7 +435,7 @@ public class CrearRutas : EditorWindow
                 lista.Add(new Vector2(origen.x + a.position.x * datos.size.x, origen.z + a.position.z * datos.size.z));
 
         // Objetos sueltos en la escena con collider (rocas, troncos caídos…), menos el terreno.
-        foreach (Collider c in Object.FindObjectsByType<Collider>(FindObjectsSortMode.None))
+        foreach (Collider c in Object.FindObjectsByType<Collider>())
             if (!(c is TerrainCollider) && c.GetComponentInParent<Persona>() == null && c.bounds.size.y > 0.4f)
                 lista.Add(new Vector2(c.bounds.center.x, c.bounds.center.z));
         return lista;

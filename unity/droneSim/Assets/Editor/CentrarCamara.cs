@@ -21,7 +21,7 @@ public static class CentrarCamara
             ? Selection.activeGameObject.GetComponent<Camera>()
             : null;
         if (cam == null)
-            foreach (Camera c in Object.FindObjectsByType<Camera>(FindObjectsSortMode.None))
+            foreach (Camera c in Object.FindObjectsByType<Camera>())
                 if (c.GetComponentInParent<CamaraWebSocket>() == null) { cam = c; break; } // ignorar cámaras de drones
         if (cam == null) { Debug.LogError("Selecciona la cámara que quieres centrar."); return; }
 

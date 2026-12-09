@@ -227,27 +227,6 @@ class DroneModel(ap.Model):
             "enlaces": enlaces
         }
     
-    def queue_camera_observation(self, camera_id, position, packed_mask):
-        """Queue a camera observation for the next simulation update."""
-
-        if camera_id not in self.drones_by_camera_id:
-            raise ValueError(f"Unknown camera id: {camera_id}")
-
-        normalized_position = tuple(float(value) for value in position)
-
-        if len(normalized_position) != 3 or not all(
-            math.isfinite(value) for value in normalized_position
-        ):
-            raise ValueError("Camera position must contain three finite coordinates")
-
-        if not isinstance(packed_mask, bytes):
-            raise TypeError("packed_mask must be bytes")
-
-        self._pending_observations.append(
-            (camera_id, normalized_position, packed_mask)
-        )
-
-
     def start_live(self, seed=1):
         """Start an unbounded AgentPy run."""
 
@@ -256,6 +235,23 @@ class DroneModel(ap.Model):
 
         self.sim_setup(steps=math.inf, seed=seed)
         self._live_started = True
+
+    def queue_camera_observation(self, camera_id, position, packed_mask):
+        """Queue one validated Unity visibility mask for the next model step."""
+        camera_id = int(camera_id)
+        if camera_id not in self.drones_by_camera_id:
+            raise ValueError(f"Unknown camera id: {camera_id}")
+
+        normalized_position = tuple(float(value) for value in position)
+        if len(normalized_position) != 3 or not all(
+            math.isfinite(value) for value in normalized_position
+        ):
+            raise ValueError("Camera position must contain three finite coordinates")
+
+        mask = unpack_visibility_mask(packed_mask)
+        self._pending_observations.append(
+            (camera_id, normalized_position, mask)
+        )
 
     def update(self):
         """Process camera observations and record simulation metrics."""
@@ -266,7 +262,7 @@ class DroneModel(ap.Model):
 
             visible_area_m2 = self.coverage.update_visibility(
                 camera_id,
-                unpack_visibility_mask(mask),
+                mask,
             )
 
             self.metrics.observe_camera(
