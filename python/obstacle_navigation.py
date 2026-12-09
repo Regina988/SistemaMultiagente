@@ -114,7 +114,6 @@ class ObstacleMap:
 
     def _center(self, cell: tuple[int, int]) -> tuple[float, float]:
         col, row = cell
-        half = self.cell_size_m / 2
         return self.origin_x + (col + 0.5) * self.cell_size_m, self.origin_z + (row + 0.5) * self.cell_size_m
 
     def _blocked_cells(

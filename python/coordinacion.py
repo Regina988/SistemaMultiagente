@@ -18,9 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 VISION = ROOT / "Intel-Drone-Vision"
 SWARM_ROOT = ROOT / "swarm_agents"
 BRIDGE_ROOT = ROOT / "agentpy"
-sys.path.insert(0, str(BRIDGE_ROOT))
-sys.path.insert(0, str(SWARM_ROOT))
-sys.path.insert(0, str(VISION))
+sys.path[:0] = [str(BRIDGE_ROOT), str(SWARM_ROOT), str(VISION)]
 
 from communication.unity_bridge import (  # noqa: E402
     VISIBILITY_MAGIC,

@@ -10,7 +10,6 @@ Luego dar Play en Unity (escena Bosque). Protocolo: docs/COMUNICACION.md
 
 import asyncio
 import json
-import math
 
 import websockets
 from port_utils import PortConflictError, serve_with_port_diagnostic
@@ -28,8 +27,6 @@ async def simular_enjambre(websocket):
             estado = evaluador.get_swarm_state()
             await websocket.send(json.dumps(estado))
             await asyncio.sleep(0.1)
-    except websockets.exceptions.ConnectionClosed:
-        print("Unity desconectado del enjambre.")
     except websockets.exceptions.ConnectionClosed:
         print("Unity desconectado del enjambre.")
 

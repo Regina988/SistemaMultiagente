@@ -227,27 +227,6 @@ class DroneModel(ap.Model):
             "enlaces": enlaces
         }
     
-    def queue_camera_observation(self, camera_id, position, packed_mask):
-        """Queue a camera observation for the next simulation update."""
-
-        if camera_id not in self.drones_by_camera_id:
-            raise ValueError(f"Unknown camera id: {camera_id}")
-
-        normalized_position = tuple(float(value) for value in position)
-
-        if len(normalized_position) != 3 or not all(
-            math.isfinite(value) for value in normalized_position
-        ):
-            raise ValueError("Camera position must contain three finite coordinates")
-
-        if not isinstance(packed_mask, bytes):
-            raise TypeError("packed_mask must be bytes")
-
-        self._pending_observations.append(
-            (camera_id, normalized_position, packed_mask)
-        )
-
-
     def start_live(self, seed=1):
         """Start an unbounded AgentPy run."""
 

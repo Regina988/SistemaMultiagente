@@ -3,7 +3,9 @@
 from pathlib import Path
 import sys
 
-SWARM_ROOT = Path(__file__).resolve().parents[1] / "swarm_agents"
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+SWARM_ROOT = PROJECT_ROOT / "swarm_agents"
+sys.path.insert(0, str(PROJECT_ROOT))
 sys.path.insert(0, str(SWARM_ROOT))
 
 from model import DroneModel  # noqa: E402

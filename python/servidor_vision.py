@@ -1,11 +1,10 @@
-from __future__ import annotations
-from functools import partial
-from servidor_enjambre import simular_enjambre
 """Vision receiver and AgentPy coverage monitor for Unity camera frames.
 
 Run from ``python/`` with ``python servidor_vision.py``. Unity sends each RGB
 frame in the existing format and follows it with a VIS1 ground-visibility packet.
 """
+
+from __future__ import annotations
 
 
 
@@ -45,7 +44,6 @@ MAPA_PIXELES = 600
 COLORES_DRONES = ((255, 255, 255), (0, 255, 255), (255, 80, 255))
 COLOR_FONDO_MAPA = (45, 72, 48)
 PUERTO_ENJAMBRE = 8767
-INTERVALO_PUBLICACION_S = 0.1
 ultimos_frames: dict[int, np.ndarray] = {}
 posiciones_drones: dict[int, tuple[float, float, float]] = {}
 encuadres_camaras: dict[
@@ -115,17 +113,6 @@ async def recibir_imagenes(websocket):
             await websocket.send(json.dumps(respuesta))
     except websockets.exceptions.ConnectionClosed:
         print("Cámara de Unity desconectada.")
-
-async def publicar_estado_enjambre(websocket):
-    print("Unity conectado al enjambre.")
-    try:
-        while True:
-            if evaluador is not None:
-                estado = evaluador.get_swarm_state()
-                await websocket.send(json.dumps(estado))
-            await asyncio.sleep(0.1)
-    except websockets.exceptions.ConnectionClosed:
-        print("Unity desconectado del enjambre.")
 
 def coordenada_a_mapa(x: float, z: float) -> tuple[int, int] | None:
     if not (AREA_MIN_M <= x <= AREA_MAX_M and AREA_MIN_M <= z <= AREA_MAX_M):
@@ -354,21 +341,6 @@ async def registrar_pasos():
             f"tiempo={evaluador.elapsed_sim_s:.1f} s"
         )
 
-async def publicar_estado_enjambre(websocket):
-    print("Unity conectado al enjambre.")
-
-    try:
-        while True:
-            if evaluador is not None:
-                estado = evaluador.get_swarm_state()
-
-                await websocket.send(json.dumps(estado))
-
-            await asyncio.sleep(0.1)
-
-    except websockets.exceptions.ConnectionClosed:
-        print("Unity desconectado del enjambre.")
-
 def guardar_resultados():
     if evaluador is None or not evaluador._live_started:
         return
@@ -412,7 +384,10 @@ async def main():
         max_size=None,
     ):
         print(f"Servidor de visión activo en ws://localhost:{PUERTO}")
-        print(f"Servidor de enjambre activo en ws://localhost:{PUERTO_ENJAMBRE}")
+        print(
+            f"Canal de enjambre esperado en ws://localhost:{PUERTO_ENJAMBRE}; "
+            "lo publica servidor_enjambre.py."
+        )
         print("Se abrirán las vistas de cámara y el mapa de cobertura acumulada.")
         tasks = [
             asyncio.create_task(mostrar_ventanas()),
