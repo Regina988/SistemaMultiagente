@@ -20,41 +20,16 @@ ALTURA_VUELO = 30.0  # metros sobre el suelo (Unity suma la altura del terreno)
 RADIO = 50.0         # el terreno va de -100 a 100 en X y Z
 
 
+
 async def simular_enjambre(websocket):
-    print("Unity conectado al simulador de enjambre.")
-    paso = 0
+    print("Unity conectado al enjambre.")
     try:
         while True:
-            paso += 1
-            t = paso * 0.02
-            fase = paso % 150
-
-            if fase < 60:
-                estados = ["patrullando", "patrullando", "patrullando"]
-                enlaces = []
-            elif fase < 100:
-                estados = ["patrullando", "duda", "patrullando"]
-                enlaces = [{"origen": "MAV_2", "destino": "MAV_1"}]
-            else:
-                estados = ["confirmado", "confirmado", "patrullando"]
-                enlaces = [
-                    {"origen": "MAV_2", "destino": "MAV_1"},
-                    {"origen": "MAV_2", "destino": "MAV_3"},
-                ]
-
-            drones = []
-            for i in range(3):
-                angulo = t + i * 2 * math.pi / 3
-                drones.append({
-                    "id": f"MAV_{i + 1}",
-                    "x": round(math.cos(angulo) * RADIO, 2),
-                    "y": ALTURA_VUELO,
-                    "z": round(math.sin(angulo) * RADIO, 2),
-                    "estado": estados[i],
-                })
-
-            await websocket.send(json.dumps({"drones": drones, "enlaces": enlaces}))
+            estado = evaluador.get_swarm_state()
+            await websocket.send(json.dumps(estado))
             await asyncio.sleep(0.1)
+    except websockets.exceptions.ConnectionClosed:
+        print("Unity desconectado del enjambre.")
     except websockets.exceptions.ConnectionClosed:
         print("Unity desconectado del enjambre.")
 

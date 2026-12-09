@@ -1,10 +1,13 @@
+from __future__ import annotations
+from functools import partial
+from servidor_enjambre import simular_enjambre
 """Vision receiver and AgentPy coverage monitor for Unity camera frames.
 
 Run from ``python/`` with ``python servidor_vision.py``. Unity sends each RGB
 frame in the existing format and follows it with a VIS1 ground-visibility packet.
 """
 
-from __future__ import annotations
+
 
 import asyncio
 import json
@@ -18,23 +21,21 @@ import websockets
 from port_utils import PortConflictError, serve_with_port_diagnostic
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-SWARM_ROOT = PROJECT_ROOT / "swarm_agents"
-AGENTPY_BRIDGE_ROOT = PROJECT_ROOT / "agentpy"
-sys.path.insert(0, str(AGENTPY_BRIDGE_ROOT))
-sys.path.insert(0, str(SWARM_ROOT))
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
 
-from evaluation.coverage import (  # noqa: E402
+
+from swarm_agents.evaluation.coverage import (  # noqa: E402
     AREA_MAX_M,
     AREA_MIN_M,
     CELLS_PER_AXIS,
     SAMPLE_COUNT,
 )
-from communication.unity_bridge import (  # noqa: E402
+from swarm_agents.communication.unity_bridge import (  # noqa: E402
     VISIBILITY_MAGIC,
     decode_visibility_message,
 )
-from model import DroneModel  # noqa: E402
+from swarm_agents.model import DroneModel  # noqa: E402
 
 
 PUERTO = 8766
@@ -43,6 +44,8 @@ PASO_SIMULACION_S = 0.25
 MAPA_PIXELES = 600
 COLORES_DRONES = ((255, 255, 255), (0, 255, 255), (255, 80, 255))
 COLOR_FONDO_MAPA = (45, 72, 48)
+PUERTO_ENJAMBRE = 8767
+INTERVALO_PUBLICACION_S = 0.1
 ultimos_frames: dict[int, np.ndarray] = {}
 posiciones_drones: dict[int, tuple[float, float, float]] = {}
 encuadres_camaras: dict[
@@ -113,6 +116,16 @@ async def recibir_imagenes(websocket):
     except websockets.exceptions.ConnectionClosed:
         print("Cámara de Unity desconectada.")
 
+async def publicar_estado_enjambre(websocket):
+    print("Unity conectado al enjambre.")
+    try:
+        while True:
+            if evaluador is not None:
+                estado = evaluador.get_swarm_state()
+                await websocket.send(json.dumps(estado))
+            await asyncio.sleep(0.1)
+    except websockets.exceptions.ConnectionClosed:
+        print("Unity desconectado del enjambre.")
 
 def coordenada_a_mapa(x: float, z: float) -> tuple[int, int] | None:
     if not (AREA_MIN_M <= x <= AREA_MAX_M and AREA_MIN_M <= z <= AREA_MAX_M):
@@ -341,6 +354,20 @@ async def registrar_pasos():
             f"tiempo={evaluador.elapsed_sim_s:.1f} s"
         )
 
+async def publicar_estado_enjambre(websocket):
+    print("Unity conectado al enjambre.")
+
+    try:
+        while True:
+            if evaluador is not None:
+                estado = evaluador.get_swarm_state()
+
+                await websocket.send(json.dumps(estado))
+
+            await asyncio.sleep(0.1)
+
+    except websockets.exceptions.ConnectionClosed:
+        print("Unity desconectado del enjambre.")
 
 def guardar_resultados():
     if evaluador is None or not evaluador._live_started:
@@ -361,12 +388,17 @@ def guardar_resultados():
     print(f"Resultados AgentPy guardados en {results_dir}")
 
 
+
 async def main():
     global evaluador, primera_mascara_recibida
     evaluador = DroneModel(
         {
-            "num_drones": NUM_DRONES,
-            "initial_positions": [(0.0, 30.0, 0.0)] * NUM_DRONES,
+            "initial_positions": [
+                (0.0, 30.0, 0.0),
+                (-25.0, 30.0, 0.0),
+                (25.0, 30.0, 0.0),
+                (0.0, 30.0, 35.0),
+            ],
             "step_duration_s": PASO_SIMULACION_S,
         }
     )
@@ -380,6 +412,7 @@ async def main():
         max_size=None,
     ):
         print(f"Servidor de visión activo en ws://localhost:{PUERTO}")
+        print(f"Servidor de enjambre activo en ws://localhost:{PUERTO_ENJAMBRE}")
         print("Se abrirán las vistas de cámara y el mapa de cobertura acumulada.")
         tasks = [
             asyncio.create_task(mostrar_ventanas()),
