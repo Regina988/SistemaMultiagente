@@ -194,6 +194,39 @@ class DroneModel(ap.Model):
             drone.position = new_position
             drone.velocity = new_velocity
 
+    
+    def get_swarm_state(self):
+        """Return the current drone positions, states and coordination links."""
+        drones_data = []
+        for drone in self.drones:
+            drones_data.append({"id": drone.drone_id,"x": float(drone.position[0]),
+                "y": float(drone.position[1]),"z": float(drone.position[2]),"estado": drone.state})
+        enlaces = []
+        for candidate_id in self.coordination.candidates:
+            members = [
+                drone
+                for drone in self.drones
+                if drone.coordination_candidate_id == candidate_id
+            ]
+            if len(members) < 2:
+                continue
+            leader_id = self.coordination.candidates[candidate_id]["leader"]
+            leader = self.drones_by_camera_id.get(leader_id)
+            if leader not in members:
+                leader = min(members, key=lambda drone: drone.camera_id)
+            for member in members:
+                if member is leader:
+                    continue
+                enlaces.append({
+                    "origen": leader.drone_id,
+                    "destino": member.drone_id
+                })
+
+        return {
+            "drones": drones_data,
+            "enlaces": enlaces
+        }
+
     def start_live(self, seed=1):
         """Start an unbounded AgentPy run."""
 
