@@ -28,10 +28,19 @@ usa los archivos locales y no descarga un modelo como sustitución silenciosa.
 Si ya existe `Intel-Drone-Vision/models/yolo11n_openvino_model/`, se utiliza ese
 directorio por defecto. También se puede indicar `--modelo RUTA_AL_DIRECTORIO`.
 
+Para ejecutar un checkpoint fine-tuned en PyTorch sin OpenVINO, pasa el archivo
+`.pt` directamente y omite `--preparar-modelo`. Ejemplo desde la raíz del repo:
+
+```powershell
+.\.venv-yolo-gpu\Scripts\python.exe python\coordinacion.py --drones 3 --color naranja --modelo "Intel-Drone-Vision\runs\personas_yolo11n_gpu_ronda2\weights\best.pt"
+```
+
 Iniciar el servidor, esperar el mensaje `Inicia Unity` y dar Play en la escena
 `Bosque`, con la configuración descrita en `SETUP_UNITY.md`. Este proceso ocupa
 los puertos 8766 y 8767: detener primero los dos servidores de prueba si estaban
 abiertos. Mantener `Altura Relativa Al Suelo` activado en `ManagerEnjambre`.
+En el HUD de Unity, el selector `Vista de cámara` permite mostrar a pantalla
+completa la cámara de un dron o volver a la `Vista general`.
 
 Colores admitidos: naranja, rojo, azul, verde, amarillo, negro y blanco; también
 sus nombres en inglés. La misión se selecciona con `--color`: no hay un modelo
@@ -41,16 +50,17 @@ drones puede ir de 3 a 12; los identificadores son `MAV_1`, `MAV_2`, etc.
 ## Comportamiento
 
 1. Cada dron patrulla una franja del área de 200 × 200 m mediante un barrido
-   de ida y vuelta, a 30 m sobre el suelo.
+   de ida y vuelta, a 30 m sobre el suelo. Si la ruta queda bloqueada y hay
+   una columna vertical libre, puede subir hasta 10 m para pasar sobre las copas.
 2. YOLO detecta personas y el comparador existente revisa el color del torso.
    Una persona proyectable con confianza >= 0.35 crea una duda aunque el color
    aún no coincida; los drones se acercan para seguirla y comprobarla. Los
    píxeles solos no cuentan como coordenadas del mundo.
 3. El dron pasa a `duda` y solicita al dron libre más cercano que lo ayude.
-   Ambos se acercan al candidato y lo siguen si se desplaza. Llegan a una altura
-   de revisión de 5 m sobre el suelo y a unos 4 m horizontalmente; si los
-   obstáculos no permiten ese punto, buscan una columna despejada a 6, 8, 10
-   o hasta 12 m.
+   Ambos se acercan al candidato y lo siguen si se desplaza. Al iniciar el
+   descenso, conservan el punto de revisión hasta llegar a 5 m sobre el suelo;
+   después pueden reajustarlo si la persona se mueve. Buscan una columna
+   despejada a 4, 6, 8, 10, 12, 14, 16 o hasta 18 m horizontalmente.
    El resto sigue patrullando.
 4. Se confirma cuando **dos drones distintos** aportan **dos frames consecutivos
    cada uno**, con confianza de persona >= 0.65 y proporción de color >= 0.20.

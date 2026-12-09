@@ -42,7 +42,7 @@ COLORS = {"naranja": "orange", "rojo": "red", "azul": "blue",
 ALTITUD_PATRULLA_M = 30.0
 ALTITUD_REVISION_M = 5.0
 DISTANCIA_REVISION_M = 4.0
-RADIOS_REVISION_M = (DISTANCIA_REVISION_M, 6.0, 8.0, 10.0, 12.0)
+RADIOS_REVISION_M = (DISTANCIA_REVISION_M, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0)
 ALPHA_SEGUIMIENTO = 0.5
 MOVIMIENTO_REPLAN_M = 0.5
 
@@ -75,11 +75,14 @@ class Drone(ap.Agent):
         self.nav_path_index = 0
         self.nav_goal = None
         self.nav_altitude = None
+        self.nav_requested_altitude = None
         self.nav_retry_at = 0.0
         self.navigation_status = "listo"
+        self.cruise_altitude = ALTITUD_PATRULLA_M
         self.observation_point = None
         self.observation_anchor = None
         self.observation_retry_at = 0.0
+        self.descenso_en_curso = False
 
 
 class Coordination(ap.Model):
@@ -129,11 +132,13 @@ class Coordination(ap.Model):
         drone.nav_path_index = 0
         drone.nav_goal = None
         drone.nav_altitude = None
+        drone.nav_requested_altitude = None
         drone.nav_retry_at = 0.0
         drone.navigation_status = "listo"
         drone.observation_point = None
         drone.observation_anchor = None
         drone.observation_retry_at = 0.0
+        drone.descenso_en_curso = False
 
     def observe(self, drone_id, observations, captured):
         """Sigue personas visibles y reserva el consenso para la revisión cercana.
@@ -230,7 +235,7 @@ class Coordination(ap.Model):
                 member.observation_anchor is not None
                 and math.dist(member.observation_anchor, tracked_point) >= MOVIMIENTO_REPLAN_M
             )
-            if movimiento_objetivo or movimiento_desde_plan:
+            if (movimiento_objetivo or movimiento_desde_plan) and not member.descenso_en_curso:
                 self._reset_navigation(member)
         candidate["point"] = tracked_point
 
@@ -338,19 +343,17 @@ class Coordination(ap.Model):
         """Follow an A* path, retaining the 3D command interface to Unity."""
         current = drone.position
         current_xz = (float(current[0]), float(current[2]))
-        if abs(float(current[1]) - altitude) > .2:
-            obstacle_map = self.obstacle_map
-            if obstacle_map is not None and not obstacle_map.vertical_clear(
-                current_xz[0], current_xz[1], float(current[1]), altitude
-            ):
-                drone.navigation_status = "esperando_ruta"
-                return current.copy()
-            drone.navigation_status = "listo"
-            drone.nav_path = None
-            drone.nav_goal = None
-            return move_towards(current, np.array([current[0], altitude, current[2]]), self.speed * self.dt)
-
         if self.obstacle_map is None:
+            if abs(float(current[1]) - altitude) > .2:
+                drone.navigation_status = "listo"
+                drone.nav_path = None
+                drone.nav_goal = None
+                drone.nav_requested_altitude = None
+                return move_towards(
+                    current,
+                    np.array([current[0], altitude, current[2]]),
+                    self.speed * self.dt,
+                )
             drone.navigation_status = "listo"
             return move_towards(current, np.array([goal_xz[0], altitude, goal_xz[1]]), self.speed * self.dt)
 
@@ -358,13 +361,16 @@ class Coordination(ap.Model):
         changed_goal = (
             drone.nav_goal is None
             or math.dist(drone.nav_goal, goal) > .5
-            or drone.nav_altitude != altitude
+            or drone.nav_requested_altitude != altitude
         )
         if changed_goal:
             drone.nav_goal = goal
             drone.nav_altitude = altitude
+            drone.nav_requested_altitude = altitude
             drone.nav_path = None
             drone.nav_retry_at = 0.0
+
+        navigation_altitude = float(drone.nav_altitude)
 
         if drone.nav_path is not None:
             while drone.nav_path_index < len(drone.nav_path) and math.dist(
@@ -376,8 +382,8 @@ class Coordination(ap.Model):
                 and not self.obstacle_map.segment_clear(
                     current_xz,
                     drone.nav_path[drone.nav_path_index],
-                    altitude - .6,
-                    altitude + .6,
+                    navigation_altitude - .6,
+                    navigation_altitude + .6,
                 )
             ):
                 drone.nav_path = None
@@ -387,13 +393,54 @@ class Coordination(ap.Model):
             if now < drone.nav_retry_at:
                 drone.navigation_status = "esperando_ruta"
                 return current.copy()
-            path = self.obstacle_map.find_path(current_xz, goal, altitude)
+            path = self.obstacle_map.find_path(current_xz, goal, navigation_altitude)
             if path is None:
+                for incremento in (2.0, 4.0, 6.0, 8.0, 10.0):
+                    altitud_alternativa = altitude + incremento
+                    if not self.obstacle_map.vertical_clear(
+                        current_xz[0], current_xz[1], float(current[1]), altitud_alternativa
+                    ):
+                        continue
+                    ruta_alternativa = self.obstacle_map.find_path(
+                        current_xz, goal, altitud_alternativa
+                    )
+                    if ruta_alternativa is None:
+                        continue
+
+                    drone.cruise_altitude = max(drone.cruise_altitude, altitud_alternativa)
+                    drone.nav_altitude = altitud_alternativa
+                    drone.nav_path = ruta_alternativa
+                    drone.nav_path_index = 1 if len(ruta_alternativa) > 1 else 0
+                    drone.nav_retry_at = 0.0
+                    drone.navigation_status = "subiendo para evitar obstáculos"
+                    navigation_altitude = altitud_alternativa
+                    break
+
+                if drone.nav_path is None:
+                    drone.navigation_status = "esperando_ruta"
+                    drone.nav_retry_at = now + 1.0
+                    return current.copy()
+            else:
+                drone.nav_path = path
+                drone.nav_path_index = 1 if len(path) > 1 else 0
+
+        if abs(float(current[1]) - navigation_altitude) > .3:
+            if not self.obstacle_map.vertical_clear(
+                current_xz[0], current_xz[1], float(current[1]), navigation_altitude
+            ):
                 drone.navigation_status = "esperando_ruta"
                 drone.nav_retry_at = now + 1.0
                 return current.copy()
-            drone.nav_path = path
-            drone.nav_path_index = 1 if len(path) > 1 else 0
+            drone.navigation_status = (
+                "subiendo para evitar obstáculos"
+                if navigation_altitude > float(current[1])
+                else "ajustando altitud"
+            )
+            return move_towards(
+                current,
+                np.array([current[0], navigation_altitude, current[2]]),
+                self.speed * self.dt,
+            )
 
         points = drone.nav_path
         while drone.nav_path_index < len(points) and math.dist(
@@ -406,7 +453,9 @@ class Coordination(ap.Model):
         drone.navigation_status = "listo"
         target_x, target_z = points[drone.nav_path_index]
         return move_towards(
-            current, np.array([target_x, altitude, target_z]), self.speed * self.dt
+            current,
+            np.array([target_x, navigation_altitude, target_z]),
+            self.speed * self.dt,
         )
 
     def step(self):
@@ -425,24 +474,29 @@ class Coordination(ap.Model):
                 )
                 reserved_points = []
                 for member in members:
-                    if member.observation_point is not None and any(
+                    if (not member.descenso_en_curso and member.observation_point is not None and any(
                         math.dist(member.observation_point, point) < self.separation
                         for point in reserved_points
-                    ):
+                    )):
                         member.observation_point = None
                         member.observation_anchor = None
                     if member.observation_point is None and now >= member.observation_retry_at:
                         candidate = self.candidates[candidate_id]
+                        approach_altitude = max(
+                            ALTITUD_PATRULLA_M,
+                            member.cruise_altitude,
+                            float(member.position[1]),
+                        )
                         travel_altitude = (
                             ALTITUD_REVISION_M
                             if abs(float(member.position[1]) - ALTITUD_REVISION_M) <= .5
-                            else ALTITUD_PATRULLA_M
+                            else approach_altitude
                         )
                         for radius in RADIOS_REVISION_M:
                             member.observation_point = self.obstacle_map.observation_point(
                                 (float(candidate["point"][0]), float(candidate["point"][1])),
                                 (float(member.position[0]), float(member.position[2])),
-                                approach_altitude=ALTITUD_PATRULLA_M,
+                                approach_altitude=approach_altitude,
                                 observation_altitude=ALTITUD_REVISION_M,
                                 radius=radius,
                                 avoid_points=reserved_points,
@@ -477,7 +531,7 @@ class Coordination(ap.Model):
                     target = drone.route[drone.waypoint]
                 if self.obstacle_map is not None:
                     proposed.append(self._navigate(
-                        drone, (target[0], target[2]), ALTITUD_PATRULLA_M, now
+                        drone, (target[0], target[2]), drone.cruise_altitude, now
                     ))
                     continue
             else:
@@ -495,8 +549,9 @@ class Coordination(ap.Model):
                         travel_altitude = (
                             ALTITUD_REVISION_M
                             if abs(float(drone.position[1]) - ALTITUD_REVISION_M) <= .5
-                            else ALTITUD_PATRULLA_M
+                            else max(ALTITUD_PATRULLA_M, drone.cruise_altitude)
                         )
+                        drone.descenso_en_curso = False
                         proposed.append(self._navigate(
                             drone, drone.observation_point, travel_altitude, now
                         ))
@@ -506,15 +561,18 @@ class Coordination(ap.Model):
                             drone.observation_point[0], drone.observation_point[1],
                             float(drone.position[1]), ALTITUD_REVISION_M,
                         ):
+                            drone.descenso_en_curso = True
                             proposed.append(move_towards(
                                 drone.position, np.array([drone.observation_point[0], ALTITUD_REVISION_M,
                                                           drone.observation_point[1]]),
                                 self.speed * self.dt,
                             ))
                         else:
+                            drone.descenso_en_curso = False
                             drone.navigation_status = "esperando_ruta"
                             proposed.append(drone.position.copy())
                         continue
+                    drone.descenso_en_curso = False
                     proposed.append(drone.position.copy())
                     continue
                 away = drone.position[[0, 2]] - point
@@ -582,7 +640,7 @@ def project_detection(box, pose, shape):
 
 class Vision:
     def __init__(self, model_path, color):
-        # Reutilizar el modelo y el análisis de ropa del equipo sin modificarlos.
+        # Reutilizar el detector y el análisis de ropa del equipo.
         from app.vision.detector import PersonDetector
         from app.vision.target_matcher import TargetMatcher
         self.detector = PersonDetector(str(model_path))
@@ -1049,7 +1107,7 @@ async def serve(args):
     vision = VisionDesactivada() if args.sin_vision else Vision(args.modelo, args.color)
     server = Server(model, vision)
     if not args.sin_vision:
-        # Calentar OpenVINO antes de recibir imágenes de Unity.
+        # Calentar el backend seleccionado antes de recibir imágenes de Unity.
         await asyncio.to_thread(server.vision.detect, np.zeros((640, 640, 3), np.uint8))
     async with serve_with_port_diagnostic(
         server.swarm, "localhost", 8767, "coordinacion.py",
@@ -1081,7 +1139,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--drones", type=int, default=3)
     parser.add_argument("--color", choices=list(COLORS) + list(COLORS.values()), default="naranja")
-    parser.add_argument("--modelo", type=Path, default=REPO_MODEL if REPO_MODEL.exists() else LOCAL_MODEL)
+    parser.add_argument(
+        "--modelo",
+        type=Path,
+        default=REPO_MODEL if REPO_MODEL.exists() else LOCAL_MODEL,
+        help="Archivo .pt de PyTorch o directorio con modelo OpenVINO IR",
+    )
     parser.add_argument("--preparar-modelo", action="store_true", help="Descargar YOLO11n y exportar a OpenVINO")
     parser.add_argument("--sin-vision", action="store_true", help="Iniciar sin YOLO/OpenVINO para probar navegación y obstáculos")
     parser.add_argument("--mostrar-ventanas", action="store_true", help="Mostrar las cámaras recibidas y el mapa de cobertura")
@@ -1096,12 +1159,16 @@ def main():
         check_port_available("localhost", 8766, "coordinacion.py")
     except PortConflictError as error:
         parser.error(str(error))
-    if not args.sin_vision and (
-        not args.modelo.is_dir()
-        or not list(args.modelo.glob("*.xml"))
-        or not list(args.modelo.glob("*.bin"))
-    ):
-        parser.error("No existe el modelo OpenVINO. Ejecuta primero con --preparar-modelo.")
+    pytorch_weights = args.modelo.is_file() and args.modelo.suffix.lower() == ".pt"
+    openvino_ir = (
+        args.modelo.is_dir()
+        and list(args.modelo.glob("*.xml"))
+        and list(args.modelo.glob("*.bin"))
+    )
+    if not args.sin_vision and not pytorch_weights and not openvino_ir:
+        parser.error(
+            "El modelo debe ser un archivo .pt o un directorio OpenVINO con .xml y .bin."
+        )
     args.color = COLORS.get(args.color, args.color)
     try:
         asyncio.run(serve(args))
