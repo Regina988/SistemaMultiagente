@@ -61,6 +61,33 @@ def obstacle_map_payload(obstacles=None, **overrides):
 
 
 class ObstacleNavigationTests(unittest.TestCase):
+    def test_dynamic_map_update_keeps_clear_path_and_replans_blocked_segment(self):
+        model = Coordination({"drones": 3})
+        model.sim_setup()
+        server = Server(model, FakeVision())
+        server.accept_obstacle_map(obstacle_map_payload(
+            origin_x=-100.0, origin_z=-100.0, width_m=200.0, height_m=200.0
+        ))
+        drone = model.drones[0]
+        drone.position = np.array([-8.0, 20.0, 0.0])
+        direct_path = model._navigate(drone, (8.0, 0.0), 20.0, 100.0)
+        self.assertAlmostEqual(direct_path[0], -7.6)
+        original_path = list(drone.nav_path)
+        self.assertEqual(len(original_path), 2)
+
+        dynamic_payload = obstacle_map_payload([
+            {"x": 0.0, "z": 0.0, "radio": 3.0, "y_min": 0.0, "y_max": 40.0}
+        ], origin_x=-100.0, origin_z=-100.0, width_m=200.0, height_m=200.0)
+        dynamic = server.accept_obstacle_map(dynamic_payload)
+        self.assertEqual(drone.nav_path, original_path)
+        model._navigate(drone, (8.0, 0.0), 20.0, 100.1)
+
+        self.assertNotEqual(drone.nav_path, original_path)
+        self.assertTrue(all(
+            dynamic.segment_clear(a, b, 19.4, 20.6)
+            for a, b in zip(drone.nav_path, drone.nav_path[1:])
+        ))
+
     def test_astar_detours_at_blocked_altitude_and_passes_above_obstacle(self):
         obstacle_map = ObstacleMap.from_payload(obstacle_map_payload([
             {"x": 0.0, "z": 0.0, "radio": 2.0, "y_min": 0.0, "y_max": 24.0}

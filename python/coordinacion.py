@@ -25,7 +25,10 @@ from communication.unity_bridge import (  # noqa: E402
     decode_visibility_message,
 )
 from evaluation.coverage import (  # noqa: E402
+    AREA_MAX_M,
+    AREA_MIN_M,
     CoverageGrid,
+    SAMPLE_COUNT,
     SAMPLE_SPACING_M,
     unpack_visibility_mask,
 )
@@ -363,6 +366,23 @@ class Coordination(ap.Model):
             drone.nav_path = None
             drone.nav_retry_at = 0.0
 
+        if drone.nav_path is not None:
+            while drone.nav_path_index < len(drone.nav_path) and math.dist(
+                current_xz, drone.nav_path[drone.nav_path_index]
+            ) < .3:
+                drone.nav_path_index += 1
+            if (
+                drone.nav_path_index < len(drone.nav_path)
+                and not self.obstacle_map.segment_clear(
+                    current_xz,
+                    drone.nav_path[drone.nav_path_index],
+                    altitude - .6,
+                    altitude + .6,
+                )
+            ):
+                drone.nav_path = None
+                drone.nav_retry_at = 0.0
+
         if drone.nav_path is None:
             if now < drone.nav_retry_at:
                 drone.navigation_status = "esperando_ruta"
@@ -573,6 +593,13 @@ class Vision:
         return self.matcher.match(image, self.detector.detect(image), self.color)
 
 
+class VisionDesactivada:
+    """Visión vacía para probar Unity y la navegación sin OpenVINO."""
+
+    def detect(self, image):
+        return []
+
+
 class Server:
     def __init__(self, model, vision):
         self.model = model
@@ -589,6 +616,10 @@ class Server:
         self.total_latency = 0.
         self.started = time.monotonic()
         self.latest_detections = {}
+        self.latest_frames = {}
+        self.latest_positions = {}
+        self.latest_camera_origins = {}
+        self.latest_footprints = {}
 
     def record_visibility(self, message):
         observation = decode_visibility_message(message)
@@ -599,6 +630,15 @@ class Server:
         visible_area_m2 = self.coverage.update_visibility(
             observation.camera_id, mask
         )
+        self.latest_positions[observation.camera_id] = observation.position
+        self.latest_camera_origins[observation.camera_id] = (
+            observation.camera_position_xz or
+            (observation.position[0], observation.position[2])
+        )
+        if observation.view_footprint_xz is None:
+            self.latest_footprints.pop(observation.camera_id, None)
+        else:
+            self.latest_footprints[observation.camera_id] = observation.view_footprint_xz
         distance_delta_m = self.metrics.observe_camera(
             observation.camera_id,
             observation.position,
@@ -692,10 +732,155 @@ class Server:
             )
         self.model.obstacle_map = obstacle_map
         self.obstacle_map_error = None
-        for drone in self.model.drones:
-            self.model._reset_navigation(drone)
         return obstacle_map
 
+    async def mostrar_ventanas(self):
+        import cv2
+
+        while True:
+            for drone_id, frame in self.latest_frames.items():
+                vista = frame.copy()
+                alto, ancho = vista.shape[:2]
+                cv2.putText(
+                    vista,
+                    f"Dron {drone_id} | {ancho}x{alto}",
+                    (15, 35),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.75,
+                    (0, 255, 0),
+                    2,
+                    cv2.LINE_AA,
+                )
+                cv2.imshow(f"Dron {drone_id}", vista)
+
+            cv2.imshow("Mapa de calor", self.imagen_cobertura(cv2))
+            cv2.waitKey(1)
+            await asyncio.sleep(0.03)
+
+    def imagen_cobertura(self, cv2):
+        mapa_pixeles = 600
+        colores_drones = ((255, 255, 255), (0, 255, 255), (255, 80, 255))
+        intensidad = cv2.resize(
+            np.flipud(self.coverage.cell_fractions),
+            (mapa_pixeles, mapa_pixeles),
+            interpolation=cv2.INTER_NEAREST,
+        )
+        calor = cv2.applyColorMap(
+            np.uint8(np.clip(intensidad * 255.0, 0, 255)), cv2.COLORMAP_TURBO
+        )
+
+        mapa = np.full(
+            (mapa_pixeles, mapa_pixeles, 3), (45, 72, 48), dtype=np.uint8
+        ).astype(np.float32)
+        alpha = np.clip(0.08 + intensidad * 0.40, 0.0, 0.50)
+        alpha[intensidad < 0.008] = 0.0
+        mapa = mapa * (1.0 - alpha[:, :, None]) + calor.astype(np.float32) * alpha[:, :, None]
+        mapa = np.uint8(np.clip(mapa, 0, 255))
+
+        reticula = mapa.copy()
+        for posicion in range(0, mapa_pixeles + 1, mapa_pixeles // 4):
+            cv2.line(reticula, (posicion, 0), (posicion, mapa_pixeles - 1), (202, 214, 196), 1)
+            cv2.line(reticula, (0, posicion), (mapa_pixeles - 1, posicion), (202, 214, 196), 1)
+        mapa = cv2.addWeighted(mapa, 0.90, reticula, 0.10, 0)
+
+        def coordenada_a_mapa(x, z):
+            if not (AREA_MIN_M <= x <= AREA_MAX_M and AREA_MIN_M <= z <= AREA_MAX_M):
+                return None
+            return coordenada_a_mapa_sin_limites(x, z)
+
+        def coordenada_a_mapa_sin_limites(x, z):
+            escala = (mapa_pixeles - 1) / (AREA_MAX_M - AREA_MIN_M)
+            return round((x - AREA_MIN_M) * escala), round((AREA_MAX_M - z) * escala)
+
+        def dibujar_linea(inicio, fin, color):
+            visible, punto_inicial, punto_final = cv2.clipLine(
+                (0, 0, mapa_pixeles, mapa_pixeles), inicio, fin
+            )
+            if visible:
+                cv2.line(mapa, punto_inicial, punto_final, (12, 18, 14), 4, cv2.LINE_AA)
+                cv2.line(mapa, punto_inicial, punto_final, color, 1, cv2.LINE_AA)
+
+        for camera_id, position in sorted(self.latest_positions.items()):
+            punto = coordenada_a_mapa(position[0], position[2])
+            if punto is None:
+                continue
+            color = colores_drones[(camera_id - 1) % len(colores_drones)]
+            origen_xz = self.latest_camera_origins.get(
+                camera_id, (position[0], position[2])
+            )
+            origen = coordenada_a_mapa_sin_limites(*origen_xz)
+            footprint = self.latest_footprints.get(camera_id)
+            if footprint is not None:
+                for borde in (footprint[0], footprint[2]):
+                    dibujar_linea(origen, coordenada_a_mapa_sin_limites(*borde), color)
+
+            px, py = punto
+            cv2.circle(mapa, (px, py), 10, (12, 18, 14), -1, cv2.LINE_AA)
+            cv2.circle(mapa, (px, py), 8, (245, 248, 242), 1, cv2.LINE_AA)
+            cv2.circle(mapa, (px, py), 5, color, -1, cv2.LINE_AA)
+            etiqueta = f"D{camera_id}"
+            cv2.putText(mapa, etiqueta, (px + 9, py - 8), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.42, (8, 12, 10), 3, cv2.LINE_AA)
+            cv2.putText(mapa, etiqueta, (px + 9, py - 8), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.42, color, 1, cv2.LINE_AA)
+
+        lienzo = np.full((690, 860, 3), (20, 29, 23), dtype=np.uint8)
+        lienzo[42:642, 20:620] = mapa
+        cv2.rectangle(lienzo, (19, 41), (620, 642), (188, 205, 186), 1)
+        cv2.line(lienzo, (638, 48), (638, 642), (62, 78, 65), 1, cv2.LINE_AA)
+        cv2.rectangle(lienzo, (648, 48), (847, 171), (29, 43, 34), -1)
+        cv2.rectangle(lienzo, (648, 48), (847, 171), (61, 79, 64), 1)
+        cv2.putText(lienzo, "COBERTURA TOTAL", (660, 70), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.40, (199, 216, 201), 1, cv2.LINE_AA)
+        cv2.putText(lienzo, f"{self.coverage.coverage_pct:.1f}%", (658, 116),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.92, (241, 246, 236), 2, cv2.LINE_AA)
+        cv2.putText(
+            lienzo,
+            f"{self.coverage.observed_samples:,} / {SAMPLE_COUNT:,} muestras".replace(",", " "),
+            (660, 147),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.34,
+            (190, 205, 190),
+            1,
+            cv2.LINE_AA,
+        )
+        cv2.line(lienzo, (648, 183), (847, 183), (61, 79, 64), 1, cv2.LINE_AA)
+        cv2.putText(lienzo, "COBERTURA POR CELDA", (648, 205), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.37, (205, 218, 202), 1, cv2.LINE_AA)
+        barra = np.linspace(255, 0, 185, dtype=np.uint8).reshape(185, 1)
+        barra = cv2.applyColorMap(barra, cv2.COLORMAP_TURBO)
+        barra = cv2.resize(barra, (18, 185), interpolation=cv2.INTER_NEAREST)
+        lienzo[216:401, 658:676] = barra
+        for etiqueta, y in (("100%", 228), ("50%", 306), ("0%", 400)):
+            cv2.putText(lienzo, etiqueta, (684, y), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.36, (225, 235, 222), 1, cv2.LINE_AA)
+        cv2.line(lienzo, (648, 418), (847, 418), (61, 79, 64), 1, cv2.LINE_AA)
+        cv2.putText(lienzo, "DRONES", (648, 440), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.38, (205, 218, 202), 1, cv2.LINE_AA)
+        for index, drone_id in enumerate(sorted(self.model.by_id)):
+            y = 466 + index * 23
+            color = colores_drones[(drone_id - 1) % len(colores_drones)]
+            cv2.circle(lienzo, (657, y - 4), 5, (12, 18, 14), -1, cv2.LINE_AA)
+            cv2.circle(lienzo, (657, y - 4), 3, color, -1, cv2.LINE_AA)
+            cv2.putText(lienzo, f"D{drone_id}", (670, y), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.36, color, 1, cv2.LINE_AA)
+
+        cv2.line(lienzo, (648, 535), (847, 535), (61, 79, 64), 1, cv2.LINE_AA)
+        cv2.line(lienzo, (650, 562), (669, 562), (12, 18, 14), 4, cv2.LINE_AA)
+        cv2.line(lienzo, (650, 562), (669, 562), (238, 245, 236), 1, cv2.LINE_AA)
+        cv2.putText(lienzo, "Límites laterales", (679, 567), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.32, (218, 230, 216), 1, cv2.LINE_AA)
+        cv2.putText(
+            lienzo,
+            "X: -100 a +100 m    |    Z: +100 arriba    |    Cada celda: 5 x 5 m",
+            (20, 672),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.43,
+            (198, 212, 196),
+            1,
+            cv2.LINE_AA,
+        )
+        return lienzo
     def build_swarm_state(self):
         ready = self.model.obstacle_map is not None
         state = self.model.snapshot()
@@ -808,6 +993,7 @@ class Server:
                 if image is None:
                     await websocket.send(json.dumps({"id_dron": drone_id, "error": "JPG inválido"}))
                     continue
+                self.latest_frames[drone_id] = image
                 async with self.inference_lock:
                     # Evitar votos atrasados cuando la inferencia no alcanza los FPS de Unity.
                     if frame_pose and time.monotonic() - captured > self.model.vote_ttl:
@@ -860,9 +1046,11 @@ async def serve(args):
     check_port_available("localhost", 8766, "coordinacion.py")
     model = Coordination({"drones": args.drones})
     model.sim_setup()
-    server = Server(model, Vision(args.modelo, args.color))
-    # Calentar OpenVINO antes de recibir imágenes de Unity.
-    await asyncio.to_thread(server.vision.detect, np.zeros((640, 640, 3), np.uint8))
+    vision = VisionDesactivada() if args.sin_vision else Vision(args.modelo, args.color)
+    server = Server(model, vision)
+    if not args.sin_vision:
+        # Calentar OpenVINO antes de recibir imágenes de Unity.
+        await asyncio.to_thread(server.vision.detect, np.zeros((640, 640, 3), np.uint8))
     async with serve_with_port_diagnostic(
         server.swarm, "localhost", 8767, "coordinacion.py",
         max_size=10 * 1024 * 1024, max_queue=2,
@@ -871,10 +1059,21 @@ async def serve(args):
             server.camera, "localhost", 8766, "coordinacion.py",
             max_size=10 * 1024 * 1024, max_queue=2,
         ):
-            print(f"Coordinación :8767 | Visión :8766 | Ropa: {args.color}. Inicia Unity.")
+            modo_vision = "desactivada (sin OpenVINO)" if args.sin_vision else f"activa | Ropa: {args.color}"
+            modo_ventanas = " | ventanas activas" if args.mostrar_ventanas else ""
+            print(f"Coordinación :8767 | Visión :8766 | {modo_vision}{modo_ventanas}. Inicia Unity.")
+            ventanas = (
+                asyncio.create_task(server.mostrar_ventanas())
+                if args.mostrar_ventanas else None
+            )
             try:
                 await server.tick()
             finally:
+                if ventanas is not None:
+                    ventanas.cancel()
+                    await asyncio.gather(ventanas, return_exceptions=True)
+                    import cv2
+                    cv2.destroyAllWindows()
                 server.save_metrics()
 
 
@@ -884,6 +1083,8 @@ def main():
     parser.add_argument("--color", choices=list(COLORS) + list(COLORS.values()), default="naranja")
     parser.add_argument("--modelo", type=Path, default=REPO_MODEL if REPO_MODEL.exists() else LOCAL_MODEL)
     parser.add_argument("--preparar-modelo", action="store_true", help="Descargar YOLO11n y exportar a OpenVINO")
+    parser.add_argument("--sin-vision", action="store_true", help="Iniciar sin YOLO/OpenVINO para probar navegación y obstáculos")
+    parser.add_argument("--mostrar-ventanas", action="store_true", help="Mostrar las cámaras recibidas y el mapa de cobertura")
     args = parser.parse_args()
     if args.preparar_modelo:
         prepare_model()
@@ -895,7 +1096,11 @@ def main():
         check_port_available("localhost", 8766, "coordinacion.py")
     except PortConflictError as error:
         parser.error(str(error))
-    if not args.modelo.is_dir() or not list(args.modelo.glob("*.xml")) or not list(args.modelo.glob("*.bin")):
+    if not args.sin_vision and (
+        not args.modelo.is_dir()
+        or not list(args.modelo.glob("*.xml"))
+        or not list(args.modelo.glob("*.bin"))
+    ):
         parser.error("No existe el modelo OpenVINO. Ejecuta primero con --preparar-modelo.")
     args.color = COLORS.get(args.color, args.color)
     try:
