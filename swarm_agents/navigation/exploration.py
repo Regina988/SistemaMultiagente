@@ -1,7 +1,7 @@
 """Dynamic exploration target selection for the drone swarm."""
 
 import math
-from evaluation.coverage import (AREA_MIN_M,CELL_SIZE_M,CELLS_PER_AXIS,)
+from swarm_agents.evaluation.coverage import (AREA_MIN_M,CELL_SIZE_M,CELLS_PER_AXIS,)
 
 def world_to_cell(position):
     """Convert world X/Z coordinates into coverage-grid indices."""
@@ -86,5 +86,4 @@ def calculate_exploration_velocity(drone):
     distance = math.sqrt(dx ** 2 + dz ** 2)
     if distance == 0:
         return (0.0, 0.0, 0.0)
-    return ((dx / distance) * drone.max_speed,0.0,(dz / distance) * drone.max_speed
-    )
+    return ((dx / distance) * drone.max_speed,0.0,(dz / distance) * drone.max_speed)

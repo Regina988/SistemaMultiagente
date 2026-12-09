@@ -7,13 +7,13 @@ from collections import deque
 
 import agentpy as ap
 
-from navigation.boids import calculate_boids_velocity
-from agents.drone_agent import DroneAgent
-from navigation.movement import calculate_movement
-from evaluation.coverage import CoverageGrid, unpack_visibility_mask
-from evaluation.metrics import MetricsTracker
-from navigation.exploration import (assign_exploration_targets,calculate_exploration_velocity)
-from navigation.coordination import CoordinationManager
+from swarm_agents.navigation.boids import calculate_boids_velocity
+from swarm_agents.agents.drone_agent import DroneAgent
+from swarm_agents.navigation.movement import calculate_movement
+from swarm_agents.evaluation.coverage import CoverageGrid, unpack_visibility_mask
+from swarm_agents.evaluation.metrics import MetricsTracker
+from swarm_agents.navigation.exploration import (assign_exploration_targets,calculate_exploration_velocity)
+from swarm_agents.navigation.coordination import CoordinationManager
 
 
 class DroneModel(ap.Model):
@@ -193,6 +193,60 @@ class DroneModel(ap.Model):
         for drone, new_position, new_velocity in next_states:
             drone.position = new_position
             drone.velocity = new_velocity
+
+    
+    def get_swarm_state(self):
+        """Return the current drone positions, states and coordination links."""
+        drones_data = []
+        for drone in self.drones:
+            drones_data.append({"id": drone.drone_id,"x": float(drone.position[0]),
+                "y": float(drone.position[1]),"z": float(drone.position[2]),"estado": drone.state})
+        enlaces = []
+        for candidate_id in self.coordination.candidates:
+            members = [
+                drone
+                for drone in self.drones
+                if drone.coordination_candidate_id == candidate_id
+            ]
+            if len(members) < 2:
+                continue
+            leader_id = self.coordination.candidates[candidate_id]["leader"]
+            leader = self.drones_by_camera_id.get(leader_id)
+            if leader not in members:
+                leader = min(members, key=lambda drone: drone.camera_id)
+            for member in members:
+                if member is leader:
+                    continue
+                enlaces.append({
+                    "origen": leader.drone_id,
+                    "destino": member.drone_id
+                })
+
+        return {
+            "drones": drones_data,
+            "enlaces": enlaces
+        }
+    
+    def queue_camera_observation(self, camera_id, position, packed_mask):
+        """Queue a camera observation for the next simulation update."""
+
+        if camera_id not in self.drones_by_camera_id:
+            raise ValueError(f"Unknown camera id: {camera_id}")
+
+        normalized_position = tuple(float(value) for value in position)
+
+        if len(normalized_position) != 3 or not all(
+            math.isfinite(value) for value in normalized_position
+        ):
+            raise ValueError("Camera position must contain three finite coordinates")
+
+        if not isinstance(packed_mask, bytes):
+            raise TypeError("packed_mask must be bytes")
+
+        self._pending_observations.append(
+            (camera_id, normalized_position, packed_mask)
+        )
+
 
     def start_live(self, seed=1):
         """Start an unbounded AgentPy run."""
