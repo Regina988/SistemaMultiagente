@@ -1,6 +1,6 @@
 # Sistema Multiagente
 
-Sistema de simulación y experimentación para un enjambre de drones autónomos dentro de Unity, con coordinación y modelos de cobertura implementados en Python. El proyecto conecta el entorno 3D, la comunicación entre agentes y el análisis de cobertura visual mediante WebSockets.
+Sistema de simulación y experimentación para un enjambre de drones autónomos dentro de Unity. Incluye un perfil de demostración con mapa de cobertura y otro de coordinación con detección, consenso y métricas de cobertura.
 
 ## Funcionalidades
 
@@ -14,6 +14,11 @@ Sistema de simulación y experimentación para un enjambre de drones autónomos 
 - Herramientas del editor Unity para terreno, rutas y prefabs de personas.
 
 ## Arquitectura
+
+Hay dos perfiles que comparten los canales WebSocket. El perfil demo calcula y
+visualiza cobertura, pero usa movimiento y detección de prueba. El perfil de
+coordinación detecta personas y acumula cobertura en el mismo proceso; no abre
+el mapa OpenCV.
 
 ```text
 Unity / droneSim
@@ -35,9 +40,10 @@ Unity / droneSim
 |---|---|---|
 | `unity/droneSim` | Unity 6000.6.8f1, C#, URP | Simulación 3D y cámaras de los drones |
 | `python/servidor_enjambre.py` | Python, WebSockets | Publica posiciones, estados y enlaces de demostración |
-| `python/servidor_vision.py` | Python, OpenCV, AgentPy | Recibe imágenes y cobertura visible; muestra mapas y métricas |
-| `agentpy` | Python, AgentPy | Modelos de drones y evaluación de cobertura |
-| `swarm_agents` | Python | Implementación adicional de agentes y navegación |
+| `python/servidor_vision.py` | Python, OpenCV, AgentPy | Perfil demo: recibe máscaras y muestra cobertura; detección placeholder |
+| `python/coordinacion.py` | Python, AgentPy, YOLO/OpenVINO | Perfil coordinado: detección, consenso, cobertura y métricas |
+| `swarm_agents` | Python, AgentPy | Modelo, acumulador de cobertura, métricas y navegación |
+| `agentpy/communication` | Python | Decodificador del paquete `VIS1` enviado por Unity |
 | `Intel-Drone-Vision` | Python, FastAPI, YOLO, OpenVINO | Servicio independiente de detección visual |
 
 ## Requisitos
@@ -115,7 +121,13 @@ pip install -r requirements.txt
 
 ## Ejecución
 
-Abra tres terminales desde la carpeta `python` y deje activos ambos servidores antes de iniciar la escena en Unity.
+Hay dos perfiles de ejecución. Elija uno: ambos usan los puertos `8766` y `8767`,
+así que no se pueden arrancar simultáneamente.
+
+### Perfil de demostración y cobertura
+
+Este perfil simula el movimiento y calcula cobertura visual. La detección de
+personas es un placeholder que siempre devuelve `detectado: false`.
 
 ### Terminal 1: servidor del enjambre
 
@@ -149,6 +161,26 @@ agentpy/results/coverage_metrics.csv
 agentpy/results/drone_metrics.csv
 ```
 
+### Perfil de detección y coordinación
+
+Este perfil ejecuta YOLO, compara el color solicitado, coordina la validación
+entre drones y acumula la cobertura `VIS1`. Desde la raíz del repositorio, crea
+un entorno independiente e instala sus dependencias:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r python/requirements-coordination.txt
+.\.venv\Scripts\python.exe python/coordinacion.py --preparar-modelo
+.\.venv\Scripts\python.exe python/coordinacion.py --drones 3 --color naranja
+```
+
+La primera orden de preparación descarga YOLO11n y lo exporta a OpenVINO. El
+servidor de coordinación ocupa ambos puertos; **no** inicie `servidor_enjambre.py`
+ni `servidor_vision.py` al mismo tiempo. Cuando muestre `Inicia Unity`, abra
+`Assets/Scenes/Bosque.unity` y pulse **Play**. Unity recibe el porcentaje de
+cobertura en las respuestas de cámara; al cerrar el servidor se guardan
+`agentpy/results/coverage_metrics.csv` y `agentpy/results/drone_metrics.csv`.
+
 ## Comunicación
 
 La comunicación entre Unity y Python utiliza dos canales WebSocket:
@@ -181,12 +213,11 @@ La documentación interactiva estará disponible en `http://localhost:8000/docs`
 
 ```text
 SistemaMultiagente/
-├── agentpy/                 # Modelo AgentPy y evaluación de cobertura
-├── communication/           # Componentes compartidos de comunicación
+├── agentpy/                 # Lanzador batch y puente del protocolo VIS1
 ├── docs/                    # Documentación y configuración
 ├── Intel-Drone-Vision/      # Servicio FastAPI de detección visual
-├── python/                  # Servidores WebSocket principales
-├── swarm_agents/            # Agentes, navegación y evaluación
+├── python/                  # Servidores WebSocket demo y coordinación
+├── swarm_agents/            # Modelo AgentPy, agentes, navegación y evaluación
 ├── unity/droneSim/          # Proyecto Unity
 │   ├── Assets/
 │   ├── Packages/
@@ -199,6 +230,7 @@ SistemaMultiagente/
 
 - [Configuración de Unity](docs/SETUP_UNITY.md)
 - [Comunicación Unity ↔ Python](docs/COMUNICACION.md)
+- [Pendientes funcionales de integración](docs/PENDIENTES_FUNCIONALES.md)
 - [Servicio Intel Drone Vision](Intel-Drone-Vision/README.md)
 - [Reporte inicial](docs/Reporte%20Inicial.pdf)
 

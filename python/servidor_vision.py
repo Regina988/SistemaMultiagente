@@ -18,6 +18,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import websockets
+from port_utils import PortConflictError, serve_with_port_diagnostic
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -67,13 +68,13 @@ async def recibir_imagenes(websocket):
                     observation = decode_visibility_message(mensaje)
                     if evaluador is None:
                         continue
+                    if not evaluador._live_started:
+                        evaluador.start_live()
                     evaluador.queue_camera_observation(
                         observation.camera_id,
                         observation.position,
                         observation.packed_mask,
                     )
-                    if not evaluador._live_started:
-                        evaluador.start_live()
                     if primera_mascara_recibida is not None:
                         primera_mascara_recibida.set()
                     posiciones_drones[observation.camera_id] = observation.position
@@ -402,10 +403,14 @@ async def main():
         }
     )
     primera_mascara_recibida = asyncio.Event()
-    async with (
-    websockets.serve(recibir_imagenes, "localhost",PUERTO,max_size=None),
-    websockets.serve(publicar_estado_enjambre,"localhost", PUERTO_ENJAMBRE,max_size=None)):
-        websockets.serve(partial(simular_enjambre, modelo=evaluador),"localhost",PUERTO_ENJAMBRE,max_size=None)
+
+    async with serve_with_port_diagnostic(
+        recibir_imagenes,
+        "localhost",
+        PUERTO,
+        "servidor_vision.py",
+        max_size=None,
+    ):
         print(f"Servidor de visión activo en ws://localhost:{PUERTO}")
         print(f"Servidor de enjambre activo en ws://localhost:{PUERTO_ENJAMBRE}")
         print("Se abrirán las vistas de cámara y el mapa de cobertura acumulada.")
@@ -423,4 +428,7 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except PortConflictError as error:
+        print(error)

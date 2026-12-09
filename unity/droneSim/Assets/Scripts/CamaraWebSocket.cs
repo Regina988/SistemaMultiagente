@@ -53,7 +53,7 @@ public class CamaraWebSocket : MonoBehaviour
     private float siguienteTiempoCaptura;
     private bool enviando;
 
-    // Metadatos del mismo frame. El servidor de prueba ignora este mensaje de texto.
+    // Metadatos del frame para el servidor de coordinación. El de cobertura los ignora.
     [Serializable]
     private class PoseCamara
     {
@@ -138,6 +138,22 @@ public class CamaraWebSocket : MonoBehaviour
             Vector3 posicionDron = transform.position;
             Vector3 posicionCamara = camaraDron.transform.position;
             Vector3 avanceCamara = camaraDron.transform.forward;
+            Transform vista = camaraDron.transform;
+            var pose = new PoseCamara
+            {
+                id_dron = idDron,
+                posicion = posicionCamara,
+                frente = avanceCamara,
+                derecha = vista.right,
+                arriba = vista.up,
+                fov = camaraDron.fieldOfView,
+                aspecto = camaraDron.aspect,
+                suelo = terreno != null
+                    ? terreno.SampleHeight(posicionCamara) + terreno.transform.position.y
+                    : 0f
+            };
+            byte[] metadatos = Encoding.UTF8.GetBytes(JsonUtility.ToJson(pose));
+
             Vector2 rumboCamara = new Vector2(avanceCamara.x, avanceCamara.z);
             if (rumboCamara.sqrMagnitude < 0.0001f)
             {
@@ -178,6 +194,13 @@ public class CamaraWebSocket : MonoBehaviour
             byte[] paqueteImagen = new byte[jpg.Length + 1];
             paqueteImagen[0] = idDron;
             Buffer.BlockCopy(jpg, 0, paqueteImagen, 1, jpg.Length);
+
+            // La pose debe preceder al JPG para que el servidor la asocie a este frame.
+            await ws.SendAsync(
+                new ArraySegment<byte>(metadatos),
+                WebSocketMessageType.Text,
+                true,
+                cts.Token);
             await ws.SendAsync(
                 new ArraySegment<byte>(paqueteImagen),
                 WebSocketMessageType.Binary,

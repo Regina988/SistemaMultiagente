@@ -221,7 +221,7 @@ public class Persona : MonoBehaviour
     private static void ColocarTodas()
     {
         int n = 0;
-        foreach (Persona p in FindObjectsByType<Persona>(FindObjectsSortMode.None))
+        foreach (Persona p in FindObjectsByType<Persona>())
         {
             if (p.comportamiento != Comportamiento.SeguirRuta || p.ruta == null) continue;
             UnityEditor.Undo.RecordObject(p.transform, "Colocar personas en su ruta");
