@@ -4,13 +4,20 @@ Unity y Python se comunican por **WebSockets**. Python es el **servidor** y Unit
 
 | Canal | Puerto | Dirección | Formato | Script en Unity |
 |---|---|---|---|---|
-| Enjambre (servidor de prueba) | `8767` | Python → Unity | JSON (texto) | `ManagerEnjambre.cs` |
-| Visión / cobertura | `8766` | Unity → Python, con respuesta | JPEG y máscara de suelo visible → JSON placeholder | `CamaraWebSocket.cs` |
+| Enjambre (demo o coordinación) | `8767` | Python → Unity | JSON (texto) | `ManagerEnjambre.cs` |
+| Cámara | `8766` | Unity → Python, con respuesta | Pose JSON, JPEG y máscara `VIS1` cuando hay terreno | `CamaraWebSocket.cs` |
 
 ```
- Servidor de prueba ──(8767) posiciones y estados ──▶ Unity: crea y mueve los drones
- Unity ──(8766) imagen y máscara visible ──▶ servidor de visión + AgentPy (cobertura) ──▶ JSON placeholder ──▶ Unity
+ Unity ──(8766) pose + JPEG + VIS1 ──▶ servidor Python
+ Servidor Python ──(8767) posiciones y estados ──▶ Unity: crea y mueve los drones
 ```
+
+Hay dos perfiles de ejecución y comparten los puertos; no se deben arrancar a la
+vez. El perfil de demostración usa `servidor_enjambre.py` y `servidor_vision.py`:
+simula posiciones y calcula cobertura, pero no detecta personas. El perfil de
+coordinación usa únicamente `python/coordinacion.py`: detecta personas y coordina
+los drones, acumula cobertura y publica sus métricas; no abre el mapa OpenCV del
+perfil demo.
 
 ## Canal 1: Enjambre de prueba (puerto 8767)
 
@@ -40,7 +47,15 @@ Unity mueve cada dron suavemente hacia la posición recibida. Python no necesita
 
 ## Canal 2: Visión (puerto 8766)
 
-Cada dron abre su propia conexión y manda una imagen cada `intervaloCaptura` segundos (0.5 s por defecto). En cada captura envía primero la imagen JPEG y después la máscara del terreno visible.
+Cada dron abre su propia conexión y manda una captura cada `intervaloCaptura`
+segundos (0.5 s por defecto). Los mensajes se envían en este orden:
+
+1. Pose de cámara en JSON de texto.
+2. Imagen JPEG binaria con el ID del dron como primer byte.
+3. Máscara `VIS1` binaria, si hay un terreno activo.
+
+El servidor de coordinación asocia la pose al JPG siguiente y acumula el paquete
+`VIS1`. El servidor de cobertura ignora el JSON y consume el JPG y la máscara.
 
 **Mensaje de Unity → Python (binario):**
 
@@ -68,7 +83,9 @@ Python acumula la unión de las máscaras de todos los drones y capturas. En el 
 
 La primera captura llega dentro de un intervalo de captura desde que se conecta cada cámara. El servidor de prueba publica estados para tres drones, que Unity crea y mueve. OpenCV muestra una ventana por cámara y `Mapa de calor` (cobertura acumulada).
 
-**Respuesta de Python → Unity (JSON).** Unity solo la muestra en la consola. La detección de objetos aún no está implementada; el servidor responde con valores vacíos:
+**Respuesta de Python → Unity (JSON).** Unity la muestra en la consola. El perfil
+de demostración devuelve `detectado: false`; el perfil de coordinación devuelve
+las detecciones, la disponibilidad de localización y el estado del consenso.
 
 ```json
 { "id_dron": 2, "detectado": false, "clase": "ninguna", "confianza": 0.0, "latencia_ms": 1.2 }
@@ -78,7 +95,8 @@ La primera captura llega dentro de un intervalo de captura desde que se conecta 
 
 ## Ejecución local
 
-Desde `python/` se ejecutan el servidor de enjambre y el receptor de visión:
+Para el perfil de demostración, desde `python/` se ejecutan el servidor de
+enjambre y el receptor de visión:
 
 ```bash
 cd python
@@ -89,9 +107,25 @@ python servidor_enjambre.py   # terminal 1: tres drones volando en círculo
 python servidor_vision.py     # terminal 2: muestra lo que ve cada dron
 ```
 
-Al cerrar `servidor_vision.py`, se guardan los registros AgentPy en `agentpy/results/coverage_metrics.csv` y `agentpy/results/drone_metrics.csv`.
+Al cerrar `servidor_vision.py` o `coordinacion.py`, se guardan
+`coverage_metrics.csv` y `drone_metrics.csv` en `agentpy/results/`.
 
 Después, dar **Play** en Unity con la escena `Bosque`. Deben aparecer tres drones, una ventana OpenCV por cámara y el mapa de cobertura acumulada.
+
+Para detección y coordinación, desde la raíz del repositorio se prepara el
+modelo y se ejecuta un solo servidor (detiene antes los dos servidores de
+demostración):
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r python/requirements-coordination.txt
+.\.venv\Scripts\python.exe python/coordinacion.py --preparar-modelo
+.\.venv\Scripts\python.exe python/coordinacion.py --drones 3 --color naranja
+```
+
+Con el mensaje `Inicia Unity`, dar **Play** en la escena `Bosque`. Unity recibe
+el porcentaje de cobertura en las respuestas de cámara; al detener el servidor
+se guardan los CSV de métricas.
 
 ## Configuración en Unity
 

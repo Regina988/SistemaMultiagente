@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import csv
 import json
 import math
 from pathlib import Path
@@ -13,7 +14,22 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 VISION = ROOT / "Intel-Drone-Vision"
+SWARM_ROOT = ROOT / "swarm_agents"
+BRIDGE_ROOT = ROOT / "agentpy"
+sys.path.insert(0, str(BRIDGE_ROOT))
+sys.path.insert(0, str(SWARM_ROOT))
 sys.path.insert(0, str(VISION))
+
+from communication.unity_bridge import (  # noqa: E402
+    VISIBILITY_MAGIC,
+    decode_visibility_message,
+)
+from evaluation.coverage import (  # noqa: E402
+    CoverageGrid,
+    SAMPLE_SPACING_M,
+    unpack_visibility_mask,
+)
+from evaluation.metrics import MetricsTracker  # noqa: E402
 
 # Los pesos descargados son locales; .venv ya está excluida de Git.
 LOCAL_MODEL = ROOT / ".venv/models/yolo11n_openvino_model"
@@ -253,11 +269,103 @@ class Server:
     def __init__(self, model, vision):
         self.model = model
         self.vision = vision
+        self.coverage = CoverageGrid()
+        self.metrics = MetricsTracker(model.dt)
         self.inference_lock = asyncio.Lock()
         self.clients = 0
         self.frames = 0
+        self.visibility_frames = 0
+        self.simulation_steps = 0
         self.total_latency = 0.
         self.started = time.monotonic()
+
+    def record_visibility(self, message):
+        observation = decode_visibility_message(message)
+        if observation.camera_id not in self.model.by_id:
+            raise ValueError(f"ID de dron desconocido en VIS1: {observation.camera_id}")
+
+        mask = unpack_visibility_mask(observation.packed_mask)
+        visible_area_m2 = self.coverage.update_visibility(
+            observation.camera_id, mask
+        )
+        distance_delta_m = self.metrics.observe_camera(
+            observation.camera_id,
+            observation.position,
+            visible_area_m2,
+        )
+        self.visibility_frames += 1
+        return {
+            **self.coverage_summary(),
+            "drone_id": observation.camera_id,
+            "frame_visible_area_m2": visible_area_m2,
+            "distance_delta_m": distance_delta_m,
+        }
+
+    def coverage_summary(self):
+        return {
+            "coverage_pct": round(self.coverage.coverage_pct, 4),
+            "covered_samples": self.coverage.observed_samples,
+            "covered_area_m2": (
+                self.coverage.observed_samples * SAMPLE_SPACING_M**2
+            ),
+            "total_area_m2": self.coverage.total_area_m2,
+            "distance_total_m": round(self.metrics.distance_total_m, 3),
+            "elapsed_sim_s": round(self.simulation_steps * self.model.dt, 3),
+            "visible_area_by_drone_m2": {
+                drone_id: self.coverage.visible_area_for_drone_m2(drone_id)
+                for drone_id in sorted(self.model.by_id)
+            },
+        }
+
+    def save_metrics(self, results_dir=None):
+        if results_dir is None:
+            results_dir = ROOT / "agentpy" / "results"
+        results_dir = Path(results_dir)
+        results_dir.mkdir(parents=True, exist_ok=True)
+
+        coverage_fields = (
+            "coverage_pct",
+            "covered_samples",
+            "covered_area_m2",
+            "total_area_m2",
+            "distance_total_m",
+            "elapsed_sim_s",
+            "camera_frames",
+            "visibility_frames",
+        )
+        with (results_dir / "coverage_metrics.csv").open(
+            "w", newline="", encoding="utf-8"
+        ) as output:
+            writer = csv.DictWriter(output, fieldnames=coverage_fields)
+            writer.writeheader()
+            summary = self.coverage_summary()
+            row = {key: summary[key] for key in coverage_fields if key in summary}
+            row.update({
+                "camera_frames": self.frames,
+                "visibility_frames": self.visibility_frames,
+            })
+            writer.writerow(row)
+
+        drone_fields = (
+            "drone_id",
+            "distance_traveled_m",
+            "visible_area_m2",
+            "visible_area_total_m2",
+        )
+        distances = self.metrics.distances_by_drone_m
+        with (results_dir / "drone_metrics.csv").open(
+            "w", newline="", encoding="utf-8"
+        ) as output:
+            writer = csv.DictWriter(output, fieldnames=drone_fields)
+            writer.writeheader()
+            for drone_id in sorted(self.model.by_id):
+                writer.writerow({
+                    "drone_id": f"MAV_{drone_id}",
+                    "distance_traveled_m": round(distances.get(drone_id, 0.0), 3),
+                    "visible_area_m2": self.metrics.visible_area_by_drone_m2.get(drone_id, 0.0),
+                    "visible_area_total_m2": self.coverage.visible_area_for_drone_m2(drone_id),
+                })
+        print(f"Métricas de coordinación y cobertura guardadas en {results_dir}")
 
     async def swarm(self, websocket):
         from websockets.exceptions import ConnectionClosed
@@ -267,7 +375,8 @@ class Server:
                 state = self.model.snapshot()
                 state["vision"] = {"frames": self.frames,
                                    "fps": round(self.frames / max(.001, time.monotonic() - self.started), 2),
-                                   "latencia_media_ms": round(self.total_latency / max(1, self.frames), 2)}
+                                   "latencia_media_ms": round(self.total_latency / max(1, self.frames), 2),
+                                   **self.coverage_summary()}
                 await websocket.send(json.dumps(state))
                 await asyncio.sleep(self.model.dt)
         except ConnectionClosed:
@@ -279,6 +388,7 @@ class Server:
         while True:
             if self.clients:
                 self.model.sim_step()
+                self.simulation_steps += 1
             await asyncio.sleep(self.model.dt)
 
     async def camera(self, websocket):
@@ -296,6 +406,20 @@ class Server:
                             pose, captured = data, time.monotonic()
                     except (ValueError, AttributeError):
                         pass
+                    continue
+                if message.startswith(VISIBILITY_MAGIC):
+                    try:
+                        coverage = self.record_visibility(message)
+                    except (ValueError, IndexError) as error:
+                        await websocket.send(json.dumps({
+                            "tipo": "cobertura",
+                            "error": str(error),
+                        }))
+                        continue
+                    await websocket.send(json.dumps({
+                        "tipo": "cobertura",
+                        **coverage,
+                    }))
                     continue
                 if len(message) < 2 or message[0] not in self.model.by_id:
                     await websocket.send(json.dumps({"error": "Paquete o id_dron inválido"}))
@@ -362,7 +486,10 @@ async def serve(args):
         server.camera, "localhost", 8766, max_size=10 * 1024 * 1024, max_queue=2
     ):
         print(f"Coordinación :8767 | Visión :8766 | Ropa: {args.color}. Inicia Unity.")
-        await server.tick()
+        try:
+            await server.tick()
+        finally:
+            server.save_metrics()
 
 
 def main():

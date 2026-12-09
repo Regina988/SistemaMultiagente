@@ -18,8 +18,10 @@ import websockets
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-AGENTPY_ROOT = PROJECT_ROOT / "agentpy"
-sys.path.insert(0, str(AGENTPY_ROOT))
+SWARM_ROOT = PROJECT_ROOT / "swarm_agents"
+AGENTPY_BRIDGE_ROOT = PROJECT_ROOT / "agentpy"
+sys.path.insert(0, str(AGENTPY_BRIDGE_ROOT))
+sys.path.insert(0, str(SWARM_ROOT))
 
 from evaluation.coverage import (  # noqa: E402
     AREA_MAX_M,
@@ -62,13 +64,13 @@ async def recibir_imagenes(websocket):
                     observation = decode_visibility_message(mensaje)
                     if evaluador is None:
                         continue
+                    if not evaluador._live_started:
+                        evaluador.start_live()
                     evaluador.queue_camera_observation(
                         observation.camera_id,
                         observation.position,
                         observation.packed_mask,
                     )
-                    if not evaluador._live_started:
-                        evaluador.start_live()
                     if primera_mascara_recibida is not None:
                         primera_mascara_recibida.set()
                     posiciones_drones[observation.camera_id] = observation.position

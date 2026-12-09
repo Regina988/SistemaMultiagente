@@ -1,9 +1,13 @@
 """Pruebas de coordinación y protocolo; ejecutar con unittest desde la raíz."""
 
 import asyncio
+import csv
 import json
 import math
+import struct
+import tempfile
 import unittest
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -11,6 +15,7 @@ import websockets
 
 from coordinacion import (Coordination, LOCAL_MODEL, Server, VISION, Vision,
                           closest_distance, project_detection)
+from evaluation.coverage import pack_visibility_mask
 
 
 def observation(x=0, z=10, confidence=.9, match=True):
@@ -24,6 +29,18 @@ def camera_pose(drone_id=1):
             "derecha": {"x": 1, "y": 0, "z": 0},
             "arriba": {"x": 0, "y": 0, "z": 1},
             "fov": 60, "aspecto": 1, "suelo": 0}
+
+
+def visibility_packet(drone_id, position, mask):
+    header = (
+        b"VIS1"
+        + bytes([drone_id])
+        + struct.pack("<fff", *position)
+        + struct.pack("<ff", 0.0, -1.0)
+        + struct.pack("<ff", position[0], position[2])
+        + struct.pack("<ffffff", -10.0, -10.0, 0.0, 0.0, 10.0, 10.0)
+    )
+    return header + pack_visibility_mask(mask)
 
 
 class CoordinationTests(unittest.TestCase):
@@ -151,6 +168,79 @@ class FakeVision:
         return [{"class": "person", "confidence": .9,
                  "bounding_box": {"x1": 40, "x2": 60, "y1": 20, "y2": 50},
                  "target_match": {"color_match": True}, "attributes": {"color_score": .8}}]
+
+
+class CoverageIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.model = Coordination({"drones": 3})
+        self.model.sim_setup()
+        self.server = Server(self.model, FakeVision())
+
+    def test_visibility_masks_accumulate_unique_area_and_distance(self):
+        first = np.zeros((200, 200), dtype=bool)
+        first[0:10, 0:10] = True
+        second = np.zeros((200, 200), dtype=bool)
+        second[0:10, 5:15] = True
+
+        self.server.record_visibility(
+            visibility_packet(1, (0.0, 30.0, 0.0), first)
+        )
+        summary = self.server.record_visibility(
+            visibility_packet(1, (3.0, 30.0, 4.0), second)
+        )
+
+        self.assertEqual(summary["covered_samples"], 150)
+        self.assertAlmostEqual(summary["coverage_pct"], 0.375)
+        self.assertAlmostEqual(summary["covered_area_m2"], 150.0)
+        self.assertAlmostEqual(summary["visible_area_by_drone_m2"][1], 150.0)
+        self.assertAlmostEqual(summary["distance_total_m"], 5.0)
+        self.assertAlmostEqual(summary["distance_delta_m"], 5.0)
+        self.assertEqual(self.server.visibility_frames, 2)
+
+    def test_overlapping_drones_do_not_double_count_coverage(self):
+        mask = np.zeros((200, 200), dtype=bool)
+        mask[20:30, 40:50] = True
+
+        self.server.record_visibility(
+            visibility_packet(1, (0.0, 30.0, 0.0), mask)
+        )
+        summary = self.server.record_visibility(
+            visibility_packet(2, (0.0, 30.0, 0.0), mask)
+        )
+
+        self.assertEqual(summary["covered_samples"], 100)
+        self.assertAlmostEqual(summary["coverage_pct"], 0.25)
+        self.assertEqual(summary["visible_area_by_drone_m2"], {1: 100.0, 2: 100.0, 3: 0.0})
+
+    def test_visibility_mask_rejects_unknown_drone(self):
+        mask = np.zeros((200, 200), dtype=bool)
+        with self.assertRaisesRegex(ValueError, "ID de dron desconocido"):
+            self.server.record_visibility(
+                visibility_packet(9, (0.0, 30.0, 0.0), mask)
+            )
+
+    def test_coverage_and_drone_metrics_are_saved(self):
+        mask = np.zeros((200, 200), dtype=bool)
+        mask[0:10, 0:20] = True
+        self.server.record_visibility(
+            visibility_packet(1, (0.0, 30.0, 0.0), mask)
+        )
+
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            self.server.save_metrics(Path(temporary_dir))
+            with (Path(temporary_dir) / "coverage_metrics.csv").open(
+                newline="", encoding="utf-8"
+            ) as input_file:
+                coverage = next(csv.DictReader(input_file))
+            with (Path(temporary_dir) / "drone_metrics.csv").open(
+                newline="", encoding="utf-8"
+            ) as input_file:
+                drones = list(csv.DictReader(input_file))
+
+        self.assertEqual(int(coverage["covered_samples"]), 200)
+        self.assertAlmostEqual(float(coverage["coverage_pct"]), 0.5)
+        self.assertEqual(drones[0]["drone_id"], "MAV_1")
+        self.assertAlmostEqual(float(drones[0]["visible_area_total_m2"]), 200.0)
 
 
 class ProtocolTests(unittest.IsolatedAsyncioTestCase):

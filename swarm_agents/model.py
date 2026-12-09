@@ -203,6 +203,23 @@ class DroneModel(ap.Model):
         self.sim_setup(steps=math.inf, seed=seed)
         self._live_started = True
 
+    def queue_camera_observation(self, camera_id, position, packed_mask):
+        """Queue one validated Unity visibility mask for the next model step."""
+        camera_id = int(camera_id)
+        if camera_id not in self.drones_by_camera_id:
+            raise ValueError(f"Unknown camera id: {camera_id}")
+
+        normalized_position = tuple(float(value) for value in position)
+        if len(normalized_position) != 3 or not all(
+            math.isfinite(value) for value in normalized_position
+        ):
+            raise ValueError("Camera position must contain three finite coordinates")
+
+        mask = unpack_visibility_mask(packed_mask)
+        self._pending_observations.append(
+            (camera_id, normalized_position, mask)
+        )
+
     def update(self):
         """Process camera observations and record simulation metrics."""
 

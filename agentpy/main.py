@@ -1,6 +1,12 @@
 """Small offline smoke run; live camera evaluation runs in servidor_vision.py."""
 
-from model import DroneModel
+from pathlib import Path
+import sys
+
+SWARM_ROOT = Path(__file__).resolve().parents[1] / "swarm_agents"
+sys.path.insert(0, str(SWARM_ROOT))
+
+from model import DroneModel  # noqa: E402
 
 
 parameters = {

@@ -1,9 +1,11 @@
 # Coordinación y validación de drones
 
-Implementación pequeña e independiente en `python/coordinacion.py`, sobre la rama
-`navegation`. Usa agentes reales de AgentPy y reutiliza `PersonDetector` y
-`TargetMatcher` de `Intel-Drone-Vision`. No ejecuta ni modifica el esqueleto
-incompleto de `agentpy/`, los servidores de demostración ni la escena de Unity.
+Modo de detección y coordinación en `python/coordinacion.py`. Usa agentes reales
+de AgentPy, reutiliza `PersonDetector` y `TargetMatcher` de `Intel-Drone-Vision`
+y se conecta a la escena mediante los WebSockets existentes. Ocupa los puertos
+8766 y 8767; no se ejecuta al mismo tiempo que los servidores de demostración.
+Acumula los paquetes `VIS1` con `CoverageGrid` y `MetricsTracker` de
+`swarm_agents/evaluation/`, y guarda cobertura y distancia por dron al cerrar.
 
 ## Instalación y ejecución
 
@@ -65,8 +67,9 @@ El estado incluye además `tiempo_hasta_hallazgo_s` y métricas de visión
 La latencia incluye decodificación, espera para inferencia e inferencia. Los FPS
 son frames procesados por segundo desde que se creó el servidor, no FPS de Unity.
 
-El único archivo existente ampliado es `CamaraWebSocket.cs`. Antes de cada JPG
-envía por la misma conexión un mensaje de texto con esta estructura:
+Antes de cada JPG, `CamaraWebSocket.cs` envía por la misma conexión la pose de
+esa captura como texto, seguida del JPG binario y, si hay terreno activo, la
+máscara `VIS1`:
 
 ```json
 {
@@ -80,13 +83,16 @@ envía por la misma conexión un mensaje de texto con esta estructura:
 ```
 
 La orientación del ejemplo es vertical; en ejecución se envía la orientación
-real. Luego llega el binario habitual `[id_dron][JPG]`. La pose se captura antes
-del envío y solo se consume una vez. El servidor de prueba existente ignora el
-texto y sigue funcionando. Un cliente antiguo que solo envía JPG recibe
-detecciones, pero no participa en el consenso por falta de localización.
+real. La pose se captura antes del envío y solo se consume una vez. El servidor
+de cobertura ignora el texto y procesa el JPG y `VIS1`; este servidor consume la
+pose y el JPG para detección y el paquete `VIS1` para cobertura. Un cliente
+antiguo que solo envía JPG recibe detecciones, pero no participa en el consenso
+por falta de localización ni actualiza cobertura.
 
-La respuesta conserva `detectado`, `clase`, `confianza` y `latencia_ms`, y agrega
-las cajas, atributos, estado y disponibilidad de localización. `detectado`
+La respuesta del JPG conserva `detectado`, `clase`, `confianza` y `latencia_ms`,
+y agrega las cajas, atributos, estado y disponibilidad de localización. Después
+de cada máscara, Unity recibe otro JSON con `coverage_pct`, `covered_samples`,
+`covered_area_m2`, `distance_total_m` y `visible_area_by_drone_m2`. `detectado`
 significa que hay una persona; `estado: confirmado` significa consenso sobre la
 misión. La inferencia se serializa en un hilo para no bloquear el movimiento ni
 usar simultáneamente la misma instancia de YOLO desde distintas cámaras.
@@ -117,6 +123,8 @@ no acredita precisión sobre la escena del bosque ni sobre ropa naranja.
   devueltas por Unity. No planifica alrededor de árboles ni garantiza cero
   colisiones físicas; los conteos existentes permanecen en Unity. Una disputa
   de espacio puede detener drones hasta que caduque la solicitud de apoyo.
+- Este perfil calcula métricas de cobertura y las guarda en CSV, pero no dibuja
+  el mapa OpenCV que muestra el perfil de demostración.
 - La cámara mantiene la orientación que controla `VisualDron`. No se incorpora
   un gimbal ni teleoperación. Si una vista no permite reobservar al candidato,
   se agota el tiempo de validación y los drones retoman la búsqueda.
