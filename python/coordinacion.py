@@ -343,20 +343,17 @@ class Coordination(ap.Model):
         """Follow an A* path, retaining the 3D command interface to Unity."""
         current = drone.position
         current_xz = (float(current[0]), float(current[2]))
-        if abs(float(current[1]) - altitude) > .2:
-            obstacle_map = self.obstacle_map
-            if obstacle_map is not None and not obstacle_map.vertical_clear(
-                current_xz[0], current_xz[1], float(current[1]), altitude
-            ):
-                drone.navigation_status = "esperando_ruta"
-                return current.copy()
-            drone.navigation_status = "listo"
-            drone.nav_path = None
-            drone.nav_goal = None
-            drone.nav_requested_altitude = None
-            return move_towards(current, np.array([current[0], altitude, current[2]]), self.speed * self.dt)
-
         if self.obstacle_map is None:
+            if abs(float(current[1]) - altitude) > .2:
+                drone.navigation_status = "listo"
+                drone.nav_path = None
+                drone.nav_goal = None
+                drone.nav_requested_altitude = None
+                return move_towards(
+                    current,
+                    np.array([current[0], altitude, current[2]]),
+                    self.speed * self.dt,
+                )
             drone.navigation_status = "listo"
             return move_towards(current, np.array([goal_xz[0], altitude, goal_xz[1]]), self.speed * self.dt)
 

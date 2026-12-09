@@ -98,7 +98,7 @@ class PersonDetector:
             self.infer_request,
         )
         image_height, image_width = image.shape[:2]
-        input_width, input_height = benchmark_api.model_input_resolution(
+        input_width, input_height = self.benchmark_api.model_input_resolution(
             self.model, IMAGE_SIZE
         )
         scale_x = image_width / input_width

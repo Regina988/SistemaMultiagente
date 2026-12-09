@@ -103,6 +103,41 @@ class ObstacleNavigationTests(unittest.TestCase):
         self.assertIsNotNone(high_path)
         self.assertAlmostEqual(sum(math.dist(a, b) for a, b in zip(high_path, high_path[1:])), 16.0, places=3)
 
+    def test_fallback_altitude_keeps_route_until_drone_clears_obstacle(self):
+        class FallbackObstacleMap:
+            def find_path(self, start, goal, altitude):
+                if altitude < 34.0:
+                    return None
+                return [start, goal]
+
+            def vertical_clear(self, *args):
+                return True
+
+            def segment_clear(self, *args):
+                return True
+
+        model = Coordination({"drones": 3})
+        model.sim_setup()
+        model.obstacle_map = FallbackObstacleMap()
+        drone = model.drones[0]
+        drone.position = np.array([-8.0, 30.0, 0.0])
+
+        drone.position = model._navigate(drone, (8.0, 0.0), 30.0, 100.0)
+        route = drone.nav_path
+        self.assertEqual(drone.nav_altitude, 34.0)
+        self.assertEqual(drone.navigation_status, "subiendo para evitar obstáculos")
+
+        for step in range(9):
+            drone.position = model._navigate(
+                drone, (8.0, 0.0), 30.0, 100.1 + step * .1
+            )
+        self.assertIs(drone.nav_path, route)
+        self.assertAlmostEqual(float(drone.position[1]), 34.0)
+
+        previous_x = float(drone.position[0])
+        drone.position = model._navigate(drone, (8.0, 0.0), 30.0, 101.1)
+        self.assertGreater(float(drone.position[0]), previous_x)
+
     def test_map_rejects_invalid_schema_and_non_finite_obstacles(self):
         with self.assertRaisesRegex(ObstacleMapError, "versión"):
             ObstacleMap.from_payload(obstacle_map_payload(version=2))
