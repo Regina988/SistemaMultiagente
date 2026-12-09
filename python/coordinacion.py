@@ -24,6 +24,7 @@ from communication.unity_bridge import (  # noqa: E402
     VISIBILITY_MAGIC,
     decode_visibility_message,
 )
+from navigation.boids import calculate_boids_velocity  # noqa: E402
 from evaluation.coverage import (  # noqa: E402
     AREA_MAX_M,
     AREA_MIN_M,
@@ -80,6 +81,8 @@ class Drone(ap.Agent):
         self.observation_point = None
         self.observation_anchor = None
         self.observation_retry_at = 0.0
+        self.velocity = np.zeros(3)
+        self.max_speed = 0.0
 
 
 class Coordination(ap.Model):
@@ -93,6 +96,15 @@ class Coordination(ap.Model):
         self.started = self.clock()
         self.dt = 0.1
         self.speed = 4.0
+        self.boids_enabled = bool(self.p.get("boids", False))
+        self.boids_weight = float(self.p.get("boids_weight", 0.35))
+        if not math.isfinite(self.boids_weight) or not 0 <= self.boids_weight <= 1:
+            raise ValueError("boids_weight debe estar entre 0 y 1")
+        self.boids_separation_radius = 10.0
+        self.boids_neighbor_radius = 40.0
+        self.boids_separation_weight = 1.5
+        self.boids_alignment_weight = 1.0
+        self.boids_cohesion_weight = 1.0
         self.separation = 6.0
         self.radius = 4.0
         self.vote_ttl = 3.0
@@ -108,6 +120,7 @@ class Coordination(ap.Model):
         width = 180 / count
         for index, drone in enumerate(self.drones):
             drone.drone_id = index + 1
+            drone.max_speed = self.speed
             left = -90 + width * index + 3
             right = -90 + width * (index + 1) - 3
             # Cada dron recorre su franja; las rutas no se cruzan entre franjas.
@@ -409,6 +422,52 @@ class Coordination(ap.Model):
             current, np.array([target_x, altitude, target_z]), self.speed * self.dt
         )
 
+    def _apply_boids(self, current, proposed):
+        adjusted = []
+        for index, drone in enumerate(self.drones):
+            delta = proposed[index] - current[index]
+            distance = float(np.linalg.norm(delta))
+            if distance <= 1e-9 or abs(float(delta[1])) > .2:
+                adjusted.append(proposed[index])
+                continue
+
+            boids_velocity = np.asarray(calculate_boids_velocity(
+                drone,
+                self.drones,
+                self.boids_separation_radius,
+                self.boids_neighbor_radius,
+                self.boids_separation_weight,
+                self.boids_alignment_weight,
+                self.boids_cohesion_weight,
+            ))
+            boids_speed = float(np.linalg.norm(boids_velocity))
+            if boids_speed <= 1e-9:
+                adjusted.append(proposed[index])
+                continue
+
+            route_direction = delta / distance
+            boids_direction = boids_velocity / boids_speed
+            direction = (
+                (1.0 - self.boids_weight) * route_direction
+                + self.boids_weight * boids_direction
+            )
+            direction_length = float(np.linalg.norm(direction))
+            if direction_length <= 1e-9:
+                adjusted.append(proposed[index])
+                continue
+
+            step_length = min(distance, self.speed * self.dt)
+            candidate = current[index] + direction / direction_length * step_length
+            if self.obstacle_map is not None and not self.obstacle_map.segment_clear(
+                (float(current[index][0]), float(current[index][2])),
+                (float(candidate[0]), float(candidate[2])),
+                float(current[index][1]) - .6,
+                float(current[index][1]) + .6,
+            ):
+                candidate = proposed[index]
+            adjusted.append(candidate)
+        return adjusted
+
     def step(self):
         now = self.clock()
         self.expire(now)
@@ -525,6 +584,8 @@ class Coordination(ap.Model):
                 x, z = np.clip(point + offset, -95, 95)
                 target = np.array([x, ALTITUD_REVISION_M, z])
             proposed.append(move_towards(drone.position, target, self.speed * self.dt))
+        if self.boids_enabled:
+            proposed = self._apply_boids(current, proposed)
         # Detener movimientos conflictivos. Repetir porque una detención puede
         # afectar a otro dron que esperaba que su vecino avanzara.
         for _ in self.drones:
@@ -537,6 +598,7 @@ class Coordination(ap.Model):
             if not changed:
                 break
         for drone, position in zip(self.drones, proposed):
+            drone.velocity = (position - drone.position) / self.dt
             drone.position = position
 
     def snapshot(self):
@@ -1044,7 +1106,7 @@ def prepare_model():
 async def serve(args):
     check_port_available("localhost", 8767, "coordinacion.py")
     check_port_available("localhost", 8766, "coordinacion.py")
-    model = Coordination({"drones": args.drones})
+    model = Coordination({"drones": args.drones, "boids": args.boids})
     model.sim_setup()
     vision = VisionDesactivada() if args.sin_vision else Vision(args.modelo, args.color)
     server = Server(model, vision)
@@ -1061,7 +1123,11 @@ async def serve(args):
         ):
             modo_vision = "desactivada (sin OpenVINO)" if args.sin_vision else f"activa | Ropa: {args.color}"
             modo_ventanas = " | ventanas activas" if args.mostrar_ventanas else ""
-            print(f"Coordinación :8767 | Visión :8766 | {modo_vision}{modo_ventanas}. Inicia Unity.")
+            modo_movimiento = "Boids + evasión" if args.boids else "rutas A*"
+            print(
+                f"Coordinación :8767 | Visión :8766 | {modo_vision} | "
+                f"Movimiento: {modo_movimiento}{modo_ventanas}. Inicia Unity."
+            )
             ventanas = (
                 asyncio.create_task(server.mostrar_ventanas())
                 if args.mostrar_ventanas else None
@@ -1085,6 +1151,7 @@ def main():
     parser.add_argument("--preparar-modelo", action="store_true", help="Descargar YOLO11n y exportar a OpenVINO")
     parser.add_argument("--sin-vision", action="store_true", help="Iniciar sin YOLO/OpenVINO para probar navegación y obstáculos")
     parser.add_argument("--mostrar-ventanas", action="store_true", help="Mostrar las cámaras recibidas y el mapa de cobertura")
+    parser.add_argument("--boids", action="store_true", help="Combinar el movimiento Boids con las rutas seguras")
     args = parser.parse_args()
     if args.preparar_modelo:
         prepare_model()

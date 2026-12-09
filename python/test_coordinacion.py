@@ -61,6 +61,26 @@ def obstacle_map_payload(obstacles=None, **overrides):
 
 
 class ObstacleNavigationTests(unittest.TestCase):
+    def test_boids_steering_uses_neighbors_without_exceeding_speed(self):
+        model = Coordination({"drones": 3, "boids": True})
+        model.sim_setup()
+        first, second = model.drones[0], model.drones[1]
+        first.position = np.array([0.0, 30.0, 0.0])
+        first.velocity = np.zeros(3)
+        second.position = np.array([2.0, 30.0, 0.0])
+        second.velocity = np.array([0.0, 0.0, 1.0])
+        current = [drone.position.copy() for drone in model.drones]
+        proposed = [position.copy() for position in current]
+        proposed[0] += np.array([model.speed * model.dt, 0.0, 0.0])
+
+        adjusted = model._apply_boids(current, proposed)
+
+        self.assertGreater(adjusted[0][2], current[0][2])
+        self.assertLessEqual(
+            np.linalg.norm(adjusted[0] - current[0]),
+            model.speed * model.dt + 1e-9,
+        )
+
     def test_dynamic_map_update_keeps_clear_path_and_replans_blocked_segment(self):
         model = Coordination({"drones": 3})
         model.sim_setup()
