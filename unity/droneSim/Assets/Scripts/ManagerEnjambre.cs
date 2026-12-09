@@ -132,6 +132,9 @@ public class ManagerEnjambre : MonoBehaviour
     private EstadoEnjambre ultimoEstado;
     private string errorLocalMapa = "";
     private bool estadoInicialRegistrado;
+    private CamaraWebSocket[] camarasVista = Array.Empty<CamaraWebSocket>();
+    private float proximaBusquedaCamaras;
+    private int idCamaraVistaSeleccionada;
 
     private void Awake()
     {
@@ -528,6 +531,10 @@ public class ManagerEnjambre : MonoBehaviour
 
     private void OnGUI()
     {
+        ActualizarCamarasVista();
+        DibujarVistaCamaraSeleccionada();
+        DibujarSelectorVistaCamara();
+
         const float width = 560f;
         const float height = 248f;
         GUI.Box(new Rect(18f, 18f, width, height), GUIContent.none);
@@ -572,6 +579,66 @@ public class ManagerEnjambre : MonoBehaviour
             }
         }
         GUILayout.EndArea();
+    }
+
+    private void ActualizarCamarasVista()
+    {
+        if (Time.unscaledTime < proximaBusquedaCamaras) return;
+        camarasVista = FindObjectsByType<CamaraWebSocket>(
+                FindObjectsInactive.Exclude,
+                FindObjectsSortMode.None)
+            .Where(camara => camara != null)
+            .OrderBy(camara => camara.idDron)
+            .ToArray();
+        proximaBusquedaCamaras = Time.unscaledTime + 1f;
+    }
+
+    private void DibujarVistaCamaraSeleccionada()
+    {
+        if (idCamaraVistaSeleccionada == 0) return;
+        CamaraWebSocket camara = camarasVista.FirstOrDefault(
+            candidata => candidata.idDron == idCamaraVistaSeleccionada);
+        if (camara != null && camara.TieneVistaDisponible)
+        {
+            GUI.DrawTexture(
+                new Rect(0f, 0f, Screen.width, Screen.height),
+                camara.TexturaVista,
+                ScaleMode.ScaleToFit,
+                false);
+        }
+    }
+
+    private void DibujarSelectorVistaCamara()
+    {
+        const float ancho = 200f;
+        const float altoBoton = 34f;
+        float x = Mathf.Max(8f, Screen.width - ancho - 18f);
+        float y = 18f;
+        float alto = 42f + altoBoton * (camarasVista.Length + 1) +
+                     (idCamaraVistaSeleccionada == 0 ? 0f : 30f);
+        GUI.Box(new Rect(x, y, ancho, alto), "Vista de cámara");
+        y += 24f;
+
+        if (GUI.Button(new Rect(x + 8f, y, ancho - 16f, altoBoton - 4f), "Vista general"))
+            idCamaraVistaSeleccionada = 0;
+        y += altoBoton;
+
+        foreach (CamaraWebSocket camara in camarasVista)
+        {
+            string estado = camara.EstaConectada ? "conectada" : "conectando";
+            string etiqueta = $"MAV_{camara.idDron} ({estado})";
+            if (GUI.Button(new Rect(x + 8f, y, ancho - 16f, altoBoton - 4f), etiqueta))
+                idCamaraVistaSeleccionada = camara.idDron;
+            y += altoBoton;
+        }
+
+        if (idCamaraVistaSeleccionada != 0)
+        {
+            CamaraWebSocket seleccionada = camarasVista.FirstOrDefault(
+                camara => camara.idDron == idCamaraVistaSeleccionada);
+            if (seleccionada == null || !seleccionada.TieneVistaDisponible)
+                GUI.Label(new Rect(x + 8f, y, ancho - 16f, 30f), "Esperando imagen del dron…");
+        }
     }
 
     private static GUIStyle TituloHud()

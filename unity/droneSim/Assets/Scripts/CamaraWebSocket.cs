@@ -32,6 +32,10 @@ public class CamaraWebSocket : MonoBehaviour
     public int ancho = 1280;
     public int alto = 720;
 
+    public RenderTexture TexturaVista => renderTexture;
+    public bool EstaConectada => ws != null && ws.State == WebSocketState.Open;
+    public bool TieneVistaDisponible => capturaDisponible && renderTexture != null && renderTexture.IsCreated();
+
     [Range(0.1f, 2f)]
     public float intervaloCaptura = 0.5f;
 
@@ -46,6 +50,7 @@ public class CamaraWebSocket : MonoBehaviour
     private RenderTexture renderTexture;
     private Texture2D texturaTemporal;
     private UniversalRenderPipeline.SingleCameraRequest solicitudRender;
+    private bool capturaDisponible;
     private Terrain terreno;
     private TerrainCollider terrenoCollider;
     private Vector3[] puntosMuestreoTerreno;
@@ -176,6 +181,7 @@ public class CamaraWebSocket : MonoBehaviour
             RenderTexture.active = renderTexture;
             texturaTemporal.ReadPixels(new Rect(0, 0, ancho, alto), 0, 0);
             texturaTemporal.Apply(false, false);
+            capturaDisponible = true;
 
             byte[] mascara = terreno != null ? CrearMascaraVisibilidad() : null;
             byte[] paqueteMascara = mascara != null

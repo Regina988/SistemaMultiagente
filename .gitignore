@@ -80,6 +80,7 @@ dist/
 
 # Resultados que genera Ultralytics/YOLO al entrenar o predecir
 python/**/runs/
+Intel-Drone-Vision/runs/
 
 # Resultados AgentPy generados por las corridas de cobertura
 agentpy/results/
