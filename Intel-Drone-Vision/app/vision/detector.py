@@ -8,13 +8,29 @@ from ultralytics import YOLO
 class PersonDetector:
 
     def __init__(self, model_path: str):
-
         path = Path(model_path)
 
         if not path.exists():
             raise FileNotFoundError(
                 f"OpenVINO model not found: {path}. "
                 "Run export_model.py first."
+            )
+
+        if not path.is_dir() or not path.name.lower().endswith("_openvino_model"):
+            raise ValueError(
+                "Ultralytics requires an OpenVINO model directory ending in "
+                f"'_openvino_model': {path}"
+            )
+
+        model_pairs = [
+            xml_path
+            for xml_path in path.glob("*.xml")
+            if xml_path.with_suffix(".bin").is_file()
+        ]
+        if len(model_pairs) != 1:
+            raise ValueError(
+                f"Expected exactly one OpenVINO XML/BIN pair in {path}; "
+                f"found {len(model_pairs)}."
             )
 
         print(f"Loading OpenVINO model: {path}")
