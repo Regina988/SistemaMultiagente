@@ -34,6 +34,7 @@ Unity / unity/droneSim
 
 | Componente | Ruta | Responsabilidad |
 |---|---|---|
+<<<<<<< Updated upstream
 | Proyecto Unity | [`unity/droneSim`](unity/droneSim) | Escena 3D, drones, cámaras y recepción WebSocket |
 | Coordinación | [`python/coordinacion.py`](python/coordinacion.py) | AgentPy, consenso, navegación A*, detección y cobertura |
 | Visión de Unity | [`python/servidor_vision.py`](python/servidor_vision.py) | Recepción de frames y generación del mapa de cobertura |
@@ -50,6 +51,15 @@ Unity / unity/droneSim
 | `8766` | Unity → Python | Frames JPEG, pose de cámara y paquete de visibilidad `VIS1` |
 
 No ejecutes simultáneamente servidores que intenten usar el mismo puerto.
+=======
+| `unity/droneSim` | Unity 6000.6.8f1, C#, URP | Simulación 3D y cámaras de los drones |
+| `python/servidor_enjambre.py` | Python, WebSockets | Publicador de posiciones de prueba, alterno e independiente |
+| `python/servidor_vision.py` | Python, OpenCV, AgentPy | Perfil demo integrado: recibe cámaras por 8766, publica enjambre y métricas por 8767 y muestra cobertura |
+| `python/coordinacion.py` | Python, AgentPy, YOLO/OpenVINO | Perfil coordinado: detección, consenso, cobertura y métricas |
+| `swarm_agents` | Python, AgentPy | Modelo, acumulador de cobertura, métricas y navegación |
+| `agentpy/communication` | Python | Decodificador del paquete `VIS1` enviado por Unity |
+| `Intel-Drone-Vision` | Python, FastAPI, YOLO, OpenVINO | Servicio independiente de detección visual |
+>>>>>>> Stashed changes
 
 ## Requisitos
 

@@ -52,15 +52,16 @@ Python manda el estado completo del enjambre, idealmente **unas 10 veces por seg
 
 Unity mueve cada dron suavemente hacia la posición recibida. Python no necesita mandar rotaciones.
 
-En coordinación, al conectar `ManagerEnjambre` envía una sola vez el mapa
-estático de la escena por 8767. El mensaje tiene `tipo: "mapa_obstaculos"`,
+En coordinación, `ManagerEnjambre` envía el mapa de obstáculos por 8767 al
+conectar y lo actualiza cada 500 ms. El mensaje tiene `tipo: "mapa_obstaculos"`,
 `version: 1`, origen y tamaño del terreno, resolución de 1 m y una lista
 `obstaculos`; cada elemento lleva `x`, `z`, `radio`, `y_min` y `y_max`. Las
-alturas son relativas al terreno local. Unity deriva el mapa de árboles con
-collider y colliders físicos fijos; excluye terreno, triggers y personas. El
-servidor de coordinación valida el mapa antes de publicar drones. Un mapa
+alturas son relativas al terreno local. Unity deriva el mapa de los árboles
+con collider y de los colliders físicos activos, incluidos los objetos móviles;
+excluye terreno y triggers. El servidor de coordinación valida el mapa antes
+de publicar drones y revisa la ruta activa cuando recibe cambios. Un mapa
 ausente o inválido deja el enjambre en espera segura. El simulador demo ignora
-este mensaje inicial.
+este mensaje.
 
 ## Canal 2: Visión (puerto 8766)
 
@@ -145,6 +146,18 @@ python -m venv .venv
 Con el mensaje `Inicia Unity`, dar **Play** en la escena `Bosque`. Unity recibe
 el porcentaje de cobertura en las respuestas de cámara; al detener el servidor
 se guardan los CSV de métricas.
+
+Para probar navegación, cámaras y cobertura sin descargar ni ejecutar
+OpenVINO, inicia coordinación con visión desactivada y ventanas de depuración:
+
+```powershell
+cd python
+python coordinacion.py --sin-vision --mostrar-ventanas
+```
+
+Inicia Unity después de que aparezca `Inicia Unity`. Las ventanas muestran los
+JPEG recibidos y el mapa de cobertura acumulada; la detección de personas está
+desactivada en este modo.
 
 ## Configuración en Unity
 
