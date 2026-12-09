@@ -1,0 +1,5 @@
+﻿path: C:/ITC/SistemaMultiagentes/SistemaMultiagente/Intel-Drone-Vision/fotos
+train: .
+val: .
+names:
+  0: person

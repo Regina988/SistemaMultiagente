@@ -1,0 +1,1158 @@
+{
+  "schema_version": 1,
+  "environment": {
+    "timestamp_utc": "2026-12-09T19:57:23.679990+00:00",
+    "python": "3.13.14",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processor": "Intel64 Family 6 Model 198 Stepping 2, GenuineIntel",
+    "logical_cpu_count": 24,
+    "physical_cpu_count": 24,
+    "ram_total_mb": 32212.7,
+    "openvino": "2026.5.1-23908-ab249a03430-releases/2026/5.1",
+    "ultralytics": "8.4.231",
+    "numpy": "2.5.4",
+    "opencv": "5.1.0",
+    "psutil": "7.2.2",
+    "requested_device": "CPU",
+    "available_openvino_devices": [
+      {
+        "device": "CPU",
+        "name": "Intel(R) Core(TM) Ultra 9 275HX"
+      },
+      {
+        "device": "GPU.0",
+        "name": "Intel(R) Graphics (iGPU)"
+      },
+      {
+        "device": "GPU.1",
+        "name": "NVIDIA GeForce RTX 5060 Laptop GPU (dGPU)"
+      },
+      {
+        "device": "NPU",
+        "name": "Intel(R) AI Boost"
+      }
+    ]
+  },
+  "configuration": {
+    "warmup": 20,
+    "iterations_per_repetition": 100,
+    "repetitions": 3,
+    "image_size": 640,
+    "confidence_threshold": 0.35,
+    "iou_threshold": 0.45,
+    "measurement_order": [
+      "FP32",
+      "FP16",
+      "INT8"
+    ],
+    "timing_definition": "Sequential per-image pipeline, model load and compile excluded from latency"
+  },
+  "data": {
+    "type": "REAL",
+    "image_count": 13,
+    "images": [
+      "persona.jpg",
+      "persona1.jpg",
+      "persona10.jpg",
+      "persona11.jpg",
+      "persona12.jpg",
+      "persona13.jpg",
+      "persona3.jpg",
+      "persona4.jpg",
+      "persona5.jpg",
+      "persona6.jpg",
+      "persona7.jpg",
+      "persona8.jpg",
+      "persona9.jpg"
+    ],
+    "synthetic_seed": null,
+    "accuracy_not_computed_on_synthetic": false
+  },
+  "accuracy": {
+    "status": "unavailable",
+    "reason": "PyYAML is not installed"
+  },
+  "comparability": {
+    "comparable": false,
+    "reason": "Model architectures are not verified as equal",
+    "missing_models": []
+  },
+  "selection": {
+    "winner": null,
+    "reason": "Model architectures are not verified as equal"
+  },
+  "performance_leaders": {
+    "fastest_inference": {
+      "model": "INT8",
+      "value": 6.170661999931326,
+      "scope": "available models only; not a global recommendation"
+    },
+    "lowest_pipeline_p95": {
+      "model": "INT8",
+      "value": 17.864891667037835,
+      "scope": "available models only; not a global recommendation"
+    },
+    "highest_pipeline_throughput": {
+      "model": "INT8",
+      "value": 64.37506595770083,
+      "scope": "available models only; not a global recommendation"
+    },
+    "lowest_process_ram": {
+      "model": "FP32",
+      "value": 907.8543996710526,
+      "scope": "available models only; not a global recommendation"
+    },
+    "lowest_process_cpu": {
+      "model": "INT8",
+      "value": 25.08876811594203,
+      "scope": "available models only; not a global recommendation"
+    },
+    "smallest_model": {
+      "model": "INT8",
+      "value": 3.2655,
+      "scope": "available models only; not a global recommendation"
+    },
+    "highest_prediction_agreement_vs_fp32": {
+      "model": "FP16",
+      "value": 0.38461538461538464,
+      "scope": "agreement only; FP32 is not ground truth"
+    }
+  },
+  "results": [
+    {
+      "name": "FP32",
+      "status": "ok",
+      "model_dir": "C:\\ITC\\SistemaMultiagentes\\SistemaMultiagente\\Intel-Drone-Vision\\models\\person_fp32",
+      "xml_path": "C:\\ITC\\SistemaMultiagentes\\SistemaMultiagente\\Intel-Drone-Vision\\models\\person_fp32\\best.xml",
+      "model_size_mb": 10.3076,
+      "architecture": "unknown",
+      "class_count": null,
+      "class_names": {},
+      "metadata": {
+        "metadata_file": "C:\\ITC\\SistemaMultiagentes\\SistemaMultiagente\\Intel-Drone-Vision\\models\\person_fp32\\metadata.yaml",
+        "metadata_status": "PyYAML missing; metadata not parsed"
+      },
+      "weight_storage_precision": "mixed/unknown",
+      "constant_element_counts": {
+        "int64_t": 66,
+        "float32": 2622257,
+        "int32_t": 11
+      },
+      "input_dimensions": [
+        1,
+        3,
+        640,
+        640
+      ],
+      "input_layout": "NCHW",
+      "input_element_type": "<type: 'float32'>",
+      "output_dimensions": [
+        {
+          "shape": [
+            1,
+            5,
+            8400
+          ],
+          "element_type": "<Type: 'float32'>"
+        }
+      ],
+      "execution_devices": [
+        "CPU"
+      ],
+      "execution_device_names": [
+        "Intel(R) Core(TM) Ultra 9 275HX"
+      ],
+      "runtime_execution_precision": "N/A — OpenVINO does not expose a reliable per-inference kernel precision for this benchmark; device/runtime may use mixed precision",
+      "model_loading_ms": 17.215299998497358,
+      "model_compilation_ms": 263.9607999990403,
+      "parameter_count": null,
+      "source_model_id": null,
+      "weights_bin_sha256": "d9b05edc4d968e0171ea9c4372d971735d889fe2cf2868d325b4983b8085e432",
+      "repetitions": [
+        {
+          "repetition": 1,
+          "timings": {
+            "preprocessing_ms": {
+              "mean_ms": 6.710582000087015,
+              "stdev_ms": 1.422872075721103,
+              "min_ms": 4.213900003378512,
+              "max_ms": 12.075099999492522,
+              "p50_ms": 6.309099997451995,
+              "p90_ms": 7.918849999987286,
+              "p95_ms": 9.892594997836568,
+              "p99_ms": 11.86720000114292
+            },
+            "inference_ms": {
+              "mean_ms": 35.744022999751905,
+              "stdev_ms": 5.174402905488216,
+              "min_ms": 26.253099997120444,
+              "max_ms": 56.527200002165046,
+              "p50_ms": 35.12245000092662,
+              "p90_ms": 41.80713999994623,
+              "p95_ms": 44.123150001541944,
+              "p99_ms": 54.812915997354146
+            },
+            "postprocessing_ms": {
+              "mean_ms": 23.2278509999378,
+              "stdev_ms": 4.0072078562699724,
+              "min_ms": 15.476699998544063,
+              "max_ms": 47.23539999758941,
+              "p50_ms": 23.577950001708814,
+              "p90_ms": 25.40258999906655,
+              "p95_ms": 26.079959999515268,
+              "p99_ms": 43.639719997663654
+            },
+            "pipeline_ms": {
+              "mean_ms": 65.68245599977672,
+              "stdev_ms": 8.789467313392251,
+              "min_ms": 45.94369999904302,
+              "max_ms": 110.69120000320254,
+              "p50_ms": 65.22730000324373,
+              "p90_ms": 72.579689999111,
+              "p95_ms": 77.28666499569952,
+              "p99_ms": 110.15887699442828
+            }
+          },
+          "samples_measured": 100
+        },
+        {
+          "repetition": 2,
+          "timings": {
+            "preprocessing_ms": {
+              "mean_ms": 6.767185000317113,
+              "stdev_ms": 0.9424983980910908,
+              "min_ms": 4.185400001006201,
+              "max_ms": 11.206500003027031,
+              "p50_ms": 6.628950000958866,
+              "p90_ms": 7.575790000191773,
+              "p95_ms": 8.3879949979746,
+              "p99_ms": 10.13264700181026
+            },
+            "inference_ms": {
+              "mean_ms": 36.15314699996816,
+              "stdev_ms": 4.928468710642602,
+              "min_ms": 25.831499999185326,
+              "max_ms": 45.63780000171391,
+              "p50_ms": 36.9733500010625,
+              "p90_ms": 41.673889998492086,
+              "p95_ms": 43.74803500086273,
+              "p99_ms": 45.230019001246546
+            },
+            "postprocessing_ms": {
+              "mean_ms": 23.797371000291605,
+              "stdev_ms": 1.2107565423141933,
+              "min_ms": 18.689600001380313,
+              "max_ms": 29.850200000510085,
+              "p50_ms": 23.892249999335036,
+              "p90_ms": 24.65583000011975,
+              "p95_ms": 25.181265001447173,
+              "p99_ms": 25.940096001468213
+            },
+            "pipeline_ms": {
+              "mean_ms": 66.71770300057688,
+              "stdev_ms": 5.343458023242917,
+              "min_ms": 55.62650000138092,
+              "max_ms": 77.12809999793535,
+              "p50_ms": 67.28079999993497,
+              "p90_ms": 73.23547000232793,
+              "p95_ms": 74.55403999974806,
+              "p99_ms": 76.72467499822233
+            }
+          },
+          "samples_measured": 100
+        },
+        {
+          "repetition": 3,
+          "timings": {
+            "preprocessing_ms": {
+              "mean_ms": 6.667155999894021,
+              "stdev_ms": 0.6946242140527827,
+              "min_ms": 5.405500000051688,
+              "max_ms": 9.028600001329323,
+              "p50_ms": 6.657899999481742,
+              "p90_ms": 7.284229998913361,
+              "p95_ms": 8.390930002315145,
+              "p99_ms": 8.763478003056663
+            },
+            "inference_ms": {
+              "mean_ms": 31.675704000263067,
+              "stdev_ms": 3.5349884604652595,
+              "min_ms": 25.671599996712757,
+              "max_ms": 43.05420000309823,
+              "p50_ms": 31.27640000093379,
+              "p90_ms": 36.14333999976225,
+              "p95_ms": 38.384225001209415,
+              "p99_ms": 41.61681899982796
+            },
+            "postprocessing_ms": {
+              "mean_ms": 23.5794590000296,
+              "stdev_ms": 1.0016216992769271,
+              "min_ms": 18.696099999942817,
+              "max_ms": 25.947699999960605,
+              "p50_ms": 23.700450001342688,
+              "p90_ms": 24.80349000179558,
+              "p95_ms": 24.92981499963207,
+              "p99_ms": 25.608426998915093
+            },
+            "pipeline_ms": {
+              "mean_ms": 61.92231900018669,
+              "stdev_ms": 3.7613805455781786,
+              "min_ms": 53.3140999978059,
+              "max_ms": 73.49740000427119,
+              "p50_ms": 61.64280000120925,
+              "p90_ms": 66.03520000280696,
+              "p95_ms": 68.94724500052689,
+              "p99_ms": 72.23406100085413
+            }
+          },
+          "samples_measured": 100
+        }
+      ],
+      "inference_latency_mean_ms": 34.52429133332771,
+      "inference_latency_stdev_across_repetitions_ms": 2.4754157140691517,
+      "pipeline_latency_mean_ms": 64.77415933351342,
+      "pipeline_latency_stdev_across_repetitions_ms": 2.5234260546444203,
+      "inference_fps": 28.965113008262072,
+      "pipeline_throughput_images_per_second": 15.438255166711384,
+      "resources": {
+        "process_cpu_avg_percent": 31.884473684210526,
+        "process_cpu_max_percent": 46.479166666666664,
+        "system_cpu_avg_percent": 48.77473684210526,
+        "process_ram_avg_mb": 907.8543996710526,
+        "process_ram_max_mb": 909.96484375,
+        "system_ram_avg_mb": 28190.352097039475,
+        "gpu_utilization_avg_percent": null,
+        "gpu_utilization_max_percent": null,
+        "gpu_memory_avg_mb": null,
+        "gpu_memory_max_mb": null,
+        "gpu_metric_note": "GPU metrics not applicable to selected device"
+      },
+      "predictions": {
+        "persona.jpg": [],
+        "persona1.jpg": [],
+        "persona10.jpg": [],
+        "persona11.jpg": [],
+        "persona12.jpg": [
+          {
+            "box": [
+              330.18104553222656,
+              66.4897346496582,
+              337.34898376464844,
+              86.51090621948242
+            ],
+            "confidence": 0.5506503582000732,
+            "class_id": 0
+          },
+          {
+            "box": [
+              287.2441711425781,
+              426.08689880371094,
+              301.3507995605469,
+              447.43727111816406
+            ],
+            "confidence": 0.39790189266204834,
+            "class_id": 0
+          }
+        ],
+        "persona13.jpg": [],
+        "persona3.jpg": [],
+        "persona4.jpg": [
+          {
+            "box": [
+              293.67979431152344,
+              539.6097412109375,
+              304.06910705566406,
+              562.861083984375
+            ],
+            "confidence": 0.6601060628890991,
+            "class_id": 0
+          },
+          {
+            "box": [
+              314.14601135253906,
+              39.36230278015137,
+              319.46031188964844,
+              54.315019607543945
+            ],
+            "confidence": 0.43321913480758667,
+            "class_id": 0
+          }
+        ],
+        "persona5.jpg": [
+          {
+            "box": [
+              305.0457763671875,
+              610.2604370117188,
+              318.44573974609375,
+              641.8991088867188
+            ],
+            "confidence": 0.49488991498947144,
+            "class_id": 0
+          }
+        ],
+        "persona6.jpg": [],
+        "persona7.jpg": [
+          {
+            "box": [
+              266.5859375,
+              140.64922332763672,
+              272.21173095703125,
+              154.51026153564453
+            ],
+            "confidence": 0.45659124851226807,
+            "class_id": 0
+          },
+          {
+            "box": [
+              221.11617279052734,
+              234.82627868652344,
+              228.98148345947266,
+              251.5309600830078
+            ],
+            "confidence": 0.4526476562023163,
+            "class_id": 0
+          }
+        ],
+        "persona8.jpg": [
+          {
+            "box": [
+              322.4097900390625,
+              34.907514572143555,
+              328.64300537109375,
+              51.451128005981445
+            ],
+            "confidence": 0.5524765253067017,
+            "class_id": 0
+          },
+          {
+            "box": [
+              509.2088165283203,
+              111.88183975219727,
+              521.5663299560547,
+              134.89736557006836
+            ],
+            "confidence": 0.5397758483886719,
+            "class_id": 0
+          },
+          {
+            "box": [
+              452.3784942626953,
+              13.545036315917969,
+              461.7712860107422,
+              33.215858459472656
+            ],
+            "confidence": 0.45537784695625305,
+            "class_id": 0
+          },
+          {
+            "box": [
+              335.6094665527344,
+              49.511709213256836,
+              342.8105163574219,
+              64.08767127990723
+            ],
+            "confidence": 0.45338568091392517,
+            "class_id": 0
+          }
+        ],
+        "persona9.jpg": []
+      },
+      "accuracy": null
+    },
+    {
+      "name": "FP16",
+      "status": "ok",
+      "model_dir": "C:\\ITC\\SistemaMultiagentes\\SistemaMultiagente\\Intel-Drone-Vision\\models\\person_fp16",
+      "xml_path": "C:\\ITC\\SistemaMultiagentes\\SistemaMultiagente\\Intel-Drone-Vision\\models\\person_fp16\\best.xml",
+      "model_size_mb": 5.4125,
+      "architecture": "unknown",
+      "class_count": null,
+      "class_names": {},
+      "metadata": {
+        "metadata_file": "C:\\ITC\\SistemaMultiagentes\\SistemaMultiagente\\Intel-Drone-Vision\\models\\person_fp16\\metadata.yaml",
+        "metadata_status": "PyYAML missing; metadata not parsed"
+      },
+      "weight_storage_precision": "mixed/unknown",
+      "constant_element_counts": {
+        "int64_t": 66,
+        "float16": 2622252,
+        "float32": 5,
+        "int32_t": 11
+      },
+      "input_dimensions": [
+        1,
+        3,
+        640,
+        640
+      ],
+      "input_layout": "NCHW",
+      "input_element_type": "<type: 'float32'>",
+      "output_dimensions": [
+        {
+          "shape": [
+            1,
+            5,
+            8400
+          ],
+          "element_type": "<Type: 'float32'>"
+        }
+      ],
+      "execution_devices": [
+        "CPU"
+      ],
+      "execution_device_names": [
+        "Intel(R) Core(TM) Ultra 9 275HX"
+      ],
+      "runtime_execution_precision": "N/A — OpenVINO does not expose a reliable per-inference kernel precision for this benchmark; device/runtime may use mixed precision",
+      "model_loading_ms": 18.316100002266467,
+      "model_compilation_ms": 596.3629999969271,
+      "parameter_count": null,
+      "source_model_id": null,
+      "weights_bin_sha256": "7711bd45840f75d678c0612a26aa84fe7dedd97b6d743f4070ff78bbea41cd18",
+      "repetitions": [
+        {
+          "repetition": 1,
+          "timings": {
+            "preprocessing_ms": {
+              "mean_ms": 6.688765000035346,
+              "stdev_ms": 0.6834776917558194,
+              "min_ms": 5.371300001570489,
+              "max_ms": 9.739899996930035,
+              "p50_ms": 6.644099999903119,
+              "p90_ms": 7.171939999534515,
+              "p95_ms": 7.689704998483647,
+              "p99_ms": 9.043434998857268
+            },
+            "inference_ms": {
+              "mean_ms": 31.047056000024895,
+              "stdev_ms": 3.868331979379308,
+              "min_ms": 25.02019999883487,
+              "max_ms": 44.438100001571,
+              "p50_ms": 30.07774999969115,
+              "p90_ms": 36.1602800021501,
+              "p95_ms": 38.50168000026315,
+              "p99_ms": 42.52027199916484
+            },
+            "postprocessing_ms": {
+              "mean_ms": 23.459573999898566,
+              "stdev_ms": 1.3703887388659974,
+              "min_ms": 18.658299999515293,
+              "max_ms": 25.71639999951003,
+              "p50_ms": 23.741949999021017,
+              "p90_ms": 24.522529999012477,
+              "p95_ms": 24.906774997361936,
+              "p99_ms": 25.662742001513834
+            },
+            "pipeline_ms": {
+              "mean_ms": 61.19539499995881,
+              "stdev_ms": 4.224676892287244,
+              "min_ms": 53.47110000002431,
+              "max_ms": 75.55920000231708,
+              "p50_ms": 60.32585000139079,
+              "p90_ms": 66.92448999929184,
+              "p95_ms": 68.8141850010652,
+              "p99_ms": 73.30625699811209
+            }
+          },
+          "samples_measured": 100
+        },
+        {
+          "repetition": 2,
+          "timings": {
+            "preprocessing_ms": {
+              "mean_ms": 6.626304999736021,
+              "stdev_ms": 0.6668438464712354,
+              "min_ms": 5.547599997953512,
+              "max_ms": 9.037600000738166,
+              "p50_ms": 6.575499997779843,
+              "p90_ms": 7.199050000781424,
+              "p95_ms": 8.167449999564269,
+              "p99_ms": 8.736936998357125
+            },
+            "inference_ms": {
+              "mean_ms": 31.10852600009821,
+              "stdev_ms": 4.107157999987121,
+              "min_ms": 25.475999998889165,
+              "max_ms": 46.07899999973597,
+              "p50_ms": 29.918599999291473,
+              "p90_ms": 37.46621999925992,
+              "p95_ms": 39.69343999851844,
+              "p99_ms": 41.55351200053703
+            },
+            "postprocessing_ms": {
+              "mean_ms": 23.402458999880764,
+              "stdev_ms": 1.4771280804638456,
+              "min_ms": 18.638500001543434,
+              "max_ms": 25.35100000022794,
+              "p50_ms": 23.82740000030026,
+              "p90_ms": 24.583419998452882,
+              "p95_ms": 24.857784999039723,
+              "p99_ms": 25.18230399786262
+            },
+            "pipeline_ms": {
+              "mean_ms": 61.137289999714994,
+              "stdev_ms": 4.31981760019594,
+              "min_ms": 52.70309999832534,
+              "max_ms": 77.8801000014937,
+              "p50_ms": 60.418449998906,
+              "p90_ms": 67.04663999953482,
+              "p95_ms": 68.40592500102503,
+              "p99_ms": 72.66111700162585
+            }
+          },
+          "samples_measured": 100
+        },
+        {
+          "repetition": 3,
+          "timings": {
+            "preprocessing_ms": {
+              "mean_ms": 6.403556000077515,
+              "stdev_ms": 0.7726644764464842,
+              "min_ms": 4.9968999992415775,
+              "max_ms": 10.132199997315183,
+              "p50_ms": 6.261750000703614,
+              "p90_ms": 7.11224000006041,
+              "p95_ms": 7.841145002566917,
+              "p99_ms": 8.79807599874767
+            },
+            "inference_ms": {
+              "mean_ms": 32.62353699992673,
+              "stdev_ms": 3.584743780877445,
+              "min_ms": 26.36290000009467,
+              "max_ms": 49.663699999655364,
+              "p50_ms": 32.51250000175787,
+              "p90_ms": 37.51034000233631,
+              "p95_ms": 38.81570999856194,
+              "p99_ms": 40.845770000196396
+            },
+            "postprocessing_ms": {
+              "mean_ms": 23.401815999895916,
+              "stdev_ms": 1.907157689905772,
+              "min_ms": 18.68500000273343,
+              "max_ms": 29.01189999829512,
+              "p50_ms": 23.223599999255384,
+              "p90_ms": 26.076899998952282,
+              "p95_ms": 27.05672999873059,
+              "p99_ms": 28.03377999851364
+            },
+            "pipeline_ms": {
+              "mean_ms": 62.42890899990016,
+              "stdev_ms": 4.774733645210894,
+              "min_ms": 51.82570000397391,
+              "max_ms": 79.81429999927059,
+              "p50_ms": 62.07149999863759,
+              "p90_ms": 69.23683999921195,
+              "p95_ms": 70.93747000290023,
+              "p99_ms": 78.23950699774288
+            }
+          },
+          "samples_measured": 100
+        }
+      ],
+      "inference_latency_mean_ms": 31.59303966668328,
+      "inference_latency_stdev_across_repetitions_ms": 0.8929659599299687,
+      "pipeline_latency_mean_ms": 61.587197999857985,
+      "pipeline_latency_stdev_across_repetitions_ms": 0.7295218320635294,
+      "inference_fps": 31.65254152656159,
+      "pipeline_throughput_images_per_second": 16.237140712300402,
+      "resources": {
+        "process_cpu_avg_percent": 33.889768518518515,
+        "process_cpu_max_percent": 47.4125,
+        "system_cpu_avg_percent": 42.026666666666664,
+        "process_ram_avg_mb": 918.6,
+        "process_ram_max_mb": 919.88671875,
+        "system_ram_avg_mb": 28352.366536458332,
+        "gpu_utilization_avg_percent": null,
+        "gpu_utilization_max_percent": null,
+        "gpu_memory_avg_mb": null,
+        "gpu_memory_max_mb": null,
+        "gpu_metric_note": "GPU metrics not applicable to selected device"
+      },
+      "predictions": {
+        "persona.jpg": [],
+        "persona1.jpg": [],
+        "persona10.jpg": [],
+        "persona11.jpg": [],
+        "persona12.jpg": [
+          {
+            "box": [
+              330.1800994873047,
+              66.48700332641602,
+              337.3479766845703,
+              86.51232528686523
+            ],
+            "confidence": 0.5487951040267944,
+            "class_id": 0
+          },
+          {
+            "box": [
+              287.2424774169922,
+              426.0829315185547,
+              301.3512725830078,
+              447.4370880126953
+            ],
+            "confidence": 0.3966146409511566,
+            "class_id": 0
+          }
+        ],
+        "persona13.jpg": [],
+        "persona3.jpg": [],
+        "persona4.jpg": [
+          {
+            "box": [
+              293.679931640625,
+              539.6090393066406,
+              304.07025146484375,
+              562.8597106933594
+            ],
+            "confidence": 0.657964825630188,
+            "class_id": 0
+          },
+          {
+            "box": [
+              314.1457214355469,
+              39.363943099975586,
+              319.4552307128906,
+              54.31673622131348
+            ],
+            "confidence": 0.43063977360725403,
+            "class_id": 0
+          }
+        ],
+        "persona5.jpg": [
+          {
+            "box": [
+              305.045654296875,
+              610.2563171386719,
+              318.4459228515625,
+              641.8952941894531
+            ],
+            "confidence": 0.493359237909317,
+            "class_id": 0
+          }
+        ],
+        "persona6.jpg": [],
+        "persona7.jpg": [
+          {
+            "box": [
+              266.58656311035156,
+              140.6477279663086,
+              272.20896911621094,
+              154.4833755493164
+            ],
+            "confidence": 0.4562562108039856,
+            "class_id": 0
+          },
+          {
+            "box": [
+              221.11685180664062,
+              234.8228988647461,
+              228.98141479492188,
+              251.53067779541016
+            ],
+            "confidence": 0.4506133794784546,
+            "class_id": 0
+          }
+        ],
+        "persona8.jpg": [
+          {
+            "box": [
+              322.4093475341797,
+              34.903656005859375,
+              328.6428985595703,
+              51.45176696777344
+            ],
+            "confidence": 0.551192045211792,
+            "class_id": 0
+          },
+          {
+            "box": [
+              509.2093200683594,
+              111.8819580078125,
+              521.5670471191406,
+              134.89907836914062
+            ],
+            "confidence": 0.5384272336959839,
+            "class_id": 0
+          },
+          {
+            "box": [
+              452.3803253173828,
+              13.545425415039062,
+              461.7692108154297,
+              33.21419143676758
+            ],
+            "confidence": 0.4542222321033478,
+            "class_id": 0
+          },
+          {
+            "box": [
+              335.6078186035156,
+              49.50897407531738,
+              342.8102722167969,
+              64.0882396697998
+            ],
+            "confidence": 0.4530056416988373,
+            "class_id": 0
+          }
+        ],
+        "persona9.jpg": []
+      },
+      "accuracy": null,
+      "prediction_agreement_vs_fp32": {
+        "status": "agreement only; FP32 is not ground truth",
+        "matched_images": 13,
+        "mean_agreement": 0.38461538461538464,
+        "mean_confidence_difference": 0.001537814736366272,
+        "additional_detections": 0,
+        "missing_detections": 0
+      }
+    },
+    {
+      "name": "INT8",
+      "status": "ok",
+      "model_dir": "C:\\ITC\\SistemaMultiagentes\\SistemaMultiagente\\Intel-Drone-Vision\\models\\person_int8",
+      "xml_path": "C:\\ITC\\SistemaMultiagentes\\SistemaMultiagente\\Intel-Drone-Vision\\models\\person_int8\\best.xml",
+      "model_size_mb": 3.2655,
+      "architecture": "unknown",
+      "class_count": null,
+      "class_names": {},
+      "metadata": {
+        "metadata_file": "C:\\ITC\\SistemaMultiagentes\\SistemaMultiagente\\Intel-Drone-Vision\\models\\person_int8\\metadata.yaml",
+        "metadata_status": "PyYAML missing; metadata not parsed"
+      },
+      "weight_storage_precision": "mixed/unknown",
+      "constant_element_counts": {
+        "int64_t": 66,
+        "float32": 42628,
+        "int8_t": 2589008,
+        "int32_t": 11
+      },
+      "input_dimensions": [
+        1,
+        3,
+        640,
+        640
+      ],
+      "input_layout": "NCHW",
+      "input_element_type": "<type: 'float32'>",
+      "output_dimensions": [
+        {
+          "shape": [
+            1,
+            5,
+            8400
+          ],
+          "element_type": "<Type: 'float32'>"
+        }
+      ],
+      "execution_devices": [
+        "CPU"
+      ],
+      "execution_device_names": [
+        "Intel(R) Core(TM) Ultra 9 275HX"
+      ],
+      "runtime_execution_precision": "N/A — OpenVINO does not expose a reliable per-inference kernel precision for this benchmark; device/runtime may use mixed precision",
+      "model_loading_ms": 77.20039999912842,
+      "model_compilation_ms": 1500.1338000001851,
+      "parameter_count": null,
+      "source_model_id": null,
+      "weights_bin_sha256": "df1b4723ab57447259ef8664e6b3515ad7e93ef808775ce7499432ebfde1f927",
+      "repetitions": [
+        {
+          "repetition": 1,
+          "timings": {
+            "preprocessing_ms": {
+              "mean_ms": 2.968720999924699,
+              "stdev_ms": 0.5806002238948124,
+              "min_ms": 1.9117000010737684,
+              "max_ms": 5.2300999996077735,
+              "p50_ms": 2.8149000008852454,
+              "p90_ms": 3.638899998259148,
+              "p95_ms": 4.131310000411759,
+              "p99_ms": 4.798856000561503
+            },
+            "inference_ms": {
+              "mean_ms": 6.617335999908391,
+              "stdev_ms": 1.1385916867374661,
+              "min_ms": 4.769299997860799,
+              "max_ms": 10.567400000581983,
+              "p50_ms": 6.328350000330829,
+              "p90_ms": 8.46865999919828,
+              "p95_ms": 8.760575000087556,
+              "p99_ms": 9.9468680008431
+            },
+            "postprocessing_ms": {
+              "mean_ms": 6.3671690002593095,
+              "stdev_ms": 0.24162914370058822,
+              "min_ms": 6.068100003176369,
+              "max_ms": 7.4034999997820705,
+              "p50_ms": 6.310950000624871,
+              "p90_ms": 6.672219997562934,
+              "p95_ms": 6.819714999619464,
+              "p99_ms": 7.237675001269964
+            },
+            "pipeline_ms": {
+              "mean_ms": 15.9532260000924,
+              "stdev_ms": 1.2646684599662408,
+              "min_ms": 13.45709999804967,
+              "max_ms": 20.33049999954528,
+              "p50_ms": 15.653450000172597,
+              "p90_ms": 17.797949996383977,
+              "p95_ms": 18.254814995270863,
+              "p99_ms": 19.686207998965987
+            }
+          },
+          "samples_measured": 100
+        },
+        {
+          "repetition": 2,
+          "timings": {
+            "preprocessing_ms": {
+              "mean_ms": 3.086395000027551,
+              "stdev_ms": 0.8298745640994353,
+              "min_ms": 1.8072999992000405,
+              "max_ms": 7.060700001602527,
+              "p50_ms": 2.8485000002547167,
+              "p90_ms": 3.8587600003666007,
+              "p95_ms": 4.069755002456077,
+              "p99_ms": 6.131980999816737
+            },
+            "inference_ms": {
+              "mean_ms": 5.897490000024845,
+              "stdev_ms": 0.9506076534963576,
+              "min_ms": 4.611700001987629,
+              "max_ms": 9.17450000270037,
+              "p50_ms": 5.5613499989704,
+              "p90_ms": 7.434820002526976,
+              "p95_ms": 7.909364999795798,
+              "p99_ms": 8.413586000096988
+            },
+            "postprocessing_ms": {
+              "mean_ms": 6.280887000211806,
+              "stdev_ms": 0.19524510133339654,
+              "min_ms": 6.024399997841101,
+              "max_ms": 6.977699998969911,
+              "p50_ms": 6.235200000446639,
+              "p90_ms": 6.539299999712966,
+              "p95_ms": 6.64443499972549,
+              "p99_ms": 6.969087001816661
+            },
+            "pipeline_ms": {
+              "mean_ms": 15.264772000264202,
+              "stdev_ms": 1.3389768210010515,
+              "min_ms": 12.798100000509294,
+              "max_ms": 18.86700000613928,
+              "p50_ms": 15.152450003370177,
+              "p90_ms": 17.175650000353926,
+              "p95_ms": 17.810560005273146,
+              "p99_ms": 18.796314004539454
+            }
+          },
+          "samples_measured": 100
+        },
+        {
+          "repetition": 3,
+          "timings": {
+            "preprocessing_ms": {
+              "mean_ms": 3.0333190000237664,
+              "stdev_ms": 0.7184861370192711,
+              "min_ms": 1.817300002585398,
+              "max_ms": 5.914699999266304,
+              "p50_ms": 2.71575000078883,
+              "p90_ms": 3.8744999994378304,
+              "p95_ms": 4.062335000526217,
+              "p99_ms": 4.886980999981466
+            },
+            "inference_ms": {
+              "mean_ms": 5.997159999860742,
+              "stdev_ms": 0.8776599328533409,
+              "min_ms": 4.812099999981001,
+              "max_ms": 10.473700000147801,
+              "p50_ms": 5.837349999637809,
+              "p90_ms": 6.780049998633331,
+              "p95_ms": 7.066845002373156,
+              "p99_ms": 10.353414999044617
+            },
+            "postprocessing_ms": {
+              "mean_ms": 6.35341699970013,
+              "stdev_ms": 0.2599077107744871,
+              "min_ms": 6.020000000717118,
+              "max_ms": 8.038200001465157,
+              "p50_ms": 6.308999998509535,
+              "p90_ms": 6.554019997929572,
+              "p95_ms": 6.7446849981934065,
+              "p99_ms": 7.235705999191855
+            },
+            "pipeline_ms": {
+              "mean_ms": 15.383895999584638,
+              "stdev_ms": 1.3482665200008703,
+              "min_ms": 13.23930000216933,
+              "max_ms": 21.19969999694149,
+              "p50_ms": 15.086399998835986,
+              "p90_ms": 16.76668000218342,
+              "p95_ms": 17.529300000569492,
+              "p99_ms": 20.690146999477296
+            }
+          },
+          "samples_measured": 100
+        }
+      ],
+      "inference_latency_mean_ms": 6.170661999931326,
+      "inference_latency_stdev_across_repetitions_ms": 0.39002791426826794,
+      "pipeline_latency_mean_ms": 15.53396466664708,
+      "pipeline_latency_stdev_across_repetitions_ms": 0.3679438559009847,
+      "inference_fps": 162.05716663967806,
+      "pipeline_throughput_images_per_second": 64.37506595770083,
+      "resources": {
+        "process_cpu_avg_percent": 25.08876811594203,
+        "process_cpu_max_percent": 286.55,
+        "system_cpu_avg_percent": 24.76086956521739,
+        "process_ram_avg_mb": 918.6008831521739,
+        "process_ram_max_mb": 919.78515625,
+        "system_ram_avg_mb": 28346.378736413044,
+        "gpu_utilization_avg_percent": null,
+        "gpu_utilization_max_percent": null,
+        "gpu_memory_avg_mb": null,
+        "gpu_memory_max_mb": null,
+        "gpu_metric_note": "GPU metrics not applicable to selected device"
+      },
+      "predictions": {
+        "persona.jpg": [],
+        "persona1.jpg": [],
+        "persona10.jpg": [],
+        "persona11.jpg": [],
+        "persona12.jpg": [
+          {
+            "box": [
+              330.2053680419922,
+              66.5934829711914,
+              337.3272247314453,
+              86.83502960205078
+            ],
+            "confidence": 0.5555565357208252,
+            "class_id": 0
+          }
+        ],
+        "persona13.jpg": [],
+        "persona3.jpg": [],
+        "persona4.jpg": [
+          {
+            "box": [
+              293.722900390625,
+              539.6323547363281,
+              304.01904296875,
+              562.7961120605469
+            ],
+            "confidence": 0.6346580982208252,
+            "class_id": 0
+          },
+          {
+            "box": [
+              314.15269470214844,
+              39.35104751586914,
+              319.33839416503906,
+              54.443424224853516
+            ],
+            "confidence": 0.4613568186759949,
+            "class_id": 0
+          }
+        ],
+        "persona5.jpg": [
+          {
+            "box": [
+              305.0332946777344,
+              610.4645385742188,
+              318.4439392089844,
+              641.8674926757812
+            ],
+            "confidence": 0.47367146611213684,
+            "class_id": 0
+          }
+        ],
+        "persona6.jpg": [],
+        "persona7.jpg": [
+          {
+            "box": [
+              266.6098327636719,
+              140.6577377319336,
+              272.1007995605469,
+              153.83988189697266
+            ],
+            "confidence": 0.4956458806991577,
+            "class_id": 0
+          },
+          {
+            "box": [
+              221.13959503173828,
+              234.88361358642578,
+              228.93920135498047,
+              251.49132537841797
+            ],
+            "confidence": 0.4834759831428528,
+            "class_id": 0
+          }
+        ],
+        "persona8.jpg": [
+          {
+            "box": [
+              322.4546203613281,
+              35.0703067779541,
+              328.4421691894531,
+              51.45686912536621
+            ],
+            "confidence": 0.5644823312759399,
+            "class_id": 0
+          },
+          {
+            "box": [
+              509.2070007324219,
+              111.96332931518555,
+              521.3406066894531,
+              134.78078079223633
+            ],
+            "confidence": 0.5083409547805786,
+            "class_id": 0
+          },
+          {
+            "box": [
+              335.42584228515625,
+              49.500165939331055,
+              342.7674560546875,
+              64.15719795227051
+            ],
+            "confidence": 0.48905354738235474,
+            "class_id": 0
+          },
+          {
+            "box": [
+              452.45245361328125,
+              13.392716407775879,
+              461.89532470703125,
+              33.00131893157959
+            ],
+            "confidence": 0.4560035169124603,
+            "class_id": 0
+          }
+        ],
+        "persona9.jpg": []
+      },
+      "accuracy": null,
+      "prediction_agreement_vs_fp32": {
+        "status": "agreement only; FP32 is not ground truth",
+        "matched_images": 13,
+        "mean_agreement": 0.34615384615384615,
+        "mean_confidence_difference": 0.021558497846126557,
+        "additional_detections": 0,
+        "missing_detections": 1
+      }
+    }
+  ],
+  "plots": {
+    "latency_comparison.png": "generated from measured data",
+    "fps_comparison.png": "generated from measured data",
+    "ram_comparison.png": "generated from measured data",
+    "cpu_comparison.png": "generated from measured data",
+    "model_size_comparison.png": "generated from measured data"
+  }
+}

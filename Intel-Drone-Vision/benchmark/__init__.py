@@ -1,0 +1,1 @@
+"""Independent OpenVINO benchmark package."""
