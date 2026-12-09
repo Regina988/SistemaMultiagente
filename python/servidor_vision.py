@@ -356,6 +356,7 @@ async def publicar_estado_enjambre(websocket):
     loop = asyncio.get_running_loop()
     siguiente_publicacion = loop.time()
     primer_estado = True
+    mapa_obstaculos_reportado = False
     try:
         while True:
             ahora = loop.time()
@@ -400,13 +401,18 @@ async def publicar_estado_enjambre(websocket):
                         payload = json.loads(mensaje)
                     except json.JSONDecodeError:
                         continue
-                    if isinstance(payload, dict) and payload.get("tipo") == "mapa_obstaculos":
+                    if (
+                        not mapa_obstaculos_reportado
+                        and isinstance(payload, dict)
+                        and payload.get("tipo") == "mapa_obstaculos"
+                    ):
                         obstaculos = payload.get("obstaculos")
                         cantidad = len(obstaculos) if isinstance(obstaculos, list) else 0
                         print(
                             "Mapa de obstáculos recibido en el canal de enjambre "
                             f"({cantidad} elementos)."
                         )
+                        mapa_obstaculos_reportado = True
             except asyncio.TimeoutError:
                 pass
     except websockets.exceptions.ConnectionClosed:

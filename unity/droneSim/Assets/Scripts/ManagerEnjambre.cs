@@ -131,6 +131,7 @@ public class ManagerEnjambre : MonoBehaviour
     private byte siguienteIdNumerico = 1;
     private EstadoEnjambre ultimoEstado;
     private string errorLocalMapa = "";
+    private bool estadoInicialRegistrado;
 
     private void Awake()
     {
@@ -151,8 +152,9 @@ public class ManagerEnjambre : MonoBehaviour
         {
             await ws.ConnectAsync(new Uri(urlServidor), cts.Token);
             Debug.Log($"ManagerEnjambre conectado a {urlServidor}");
-            await EnviarMapaObstaculos();
             _ = EscucharServidor();
+            await EnviarMapaObstaculos();
+            _ = ActualizarMapaObstaculosPeriodicamente();
         }
         catch (Exception e)
         {
@@ -176,6 +178,14 @@ public class ManagerEnjambre : MonoBehaviour
         {
             Debug.LogWarning($"ManagerEnjambre: JSON inválido ({e.Message}): {ultimoJson}");
             return;
+        }
+
+        if (!estadoInicialRegistrado)
+        {
+            Debug.Log(
+                $"ManagerEnjambre recibió el estado inicial con {estado.drones?.Count ?? 0} drones."
+            );
+            estadoInicialRegistrado = true;
         }
 
         ultimoEstado = estado;
@@ -252,11 +262,19 @@ public class ManagerEnjambre : MonoBehaviour
 
         // La cámara identifica sus imágenes con un número de 1 byte (1..255).
         CamaraWebSocket camara = obj.GetComponent<CamaraWebSocket>();
-        if (camara != null)
+        string origenComponente = "prefab";
+        if (camara == null)
         {
-            camara.idDron = IdNumerico(id);
-            Debug.Log($"Dron '{id}' creado. Sus imágenes llegan a Python con id_dron = {camara.idDron}.");
+            camara = obj.AddComponent<CamaraWebSocket>();
+            origenComponente = "agregado en runtime";
         }
+
+        camara.idDron = IdNumerico(id);
+        camara.enabled = true;
+        Debug.Log(
+            $"Dron '{id}' creado con CamaraWebSocket {origenComponente}; " +
+            $"sus imágenes llegan a Python con id_dron = {camara.idDron}."
+        );
     }
 
     // "MAV_3" → 3. Si el id no termina en número, se asigna el siguiente libre.
@@ -326,6 +344,23 @@ public class ManagerEnjambre : MonoBehaviour
         }
     }
 
+    private async Task ActualizarMapaObstaculosPeriodicamente()
+    {
+        while (!cts.IsCancellationRequested && ws != null &&
+               ws.State == WebSocketState.Open)
+        {
+            try
+            {
+                await Task.Delay(500, cts.Token);
+                await EnviarMapaObstaculos();
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+        }
+    }
+
     private MensajeMapaObstaculos CrearMapaObstaculos()
     {
         if (terreno == null || terreno.terrainData == null)
@@ -366,7 +401,7 @@ public class ManagerEnjambre : MonoBehaviour
         foreach (Collider c in FindObjectsByType<Collider>())
         {
             if (c == null || !c.enabled || c.isTrigger || c is TerrainCollider ||
-                c.GetComponentInParent<Persona>() != null || c.bounds.size.y <= 0.4f) continue;
+                c.bounds.size.y <= 0.4f) continue;
             Bounds b = c.bounds;
             float suelo = terreno.SampleHeight(b.center) + terreno.transform.position.y;
             mapa.obstaculos.Add(new ObstaculoMapa
