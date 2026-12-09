@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "environment": {
-    "timestamp_utc": "2026-12-09T19:57:23.679990+00:00",
+    "timestamp_utc": "2026-12-09T20:32:03.343119+00:00",
     "python": "3.13.14",
     "platform": "Windows-11-10.0.26300-SP0",
     "processor": "Intel64 Family 6 Model 198 Stepping 2, GenuineIntel",
@@ -41,11 +41,16 @@
     "confidence_threshold": 0.35,
     "iou_threshold": 0.45,
     "measurement_order": [
+      "BASE",
       "FP32",
       "FP16",
       "INT8"
     ],
-    "timing_definition": "Sequential per-image pipeline, model load and compile excluded from latency"
+    "timing_definition": {
+      "BASE": "Wall time around Ultralytics YOLO.predict() and detection conversion; includes preprocessing, PyTorch execution, and postprocessing; load excluded",
+      "OpenVINO": "Sequential preprocessing + infer_request.infer + output processing/NMS; load and compile excluded",
+      "inference_latency_comparable": false
+    }
   },
   "data": {
     "type": "REAL",
@@ -69,42 +74,47 @@
     "accuracy_not_computed_on_synthetic": false
   },
   "accuracy": {
-    "status": "unavailable",
-    "reason": "PyYAML is not installed"
+    "status": "available",
+    "reason": null,
+    "image_count": 13,
+    "ground_truth_person_boxes": 13,
+    "split": "val",
+    "model_errors": {}
   },
   "comparability": {
     "comparable": false,
-    "reason": "Model architectures are not verified as equal",
-    "missing_models": []
+    "reason": "Source provenance is not verified against BASE SHA256 for: FP32, FP16, INT8; OpenVINO metadata must record the source hash",
+    "missing_models": [],
+    "base_sha256": "c7dfc844a3dc8ec9563584bc402a3459052c36479d63ec8af3f3171cb4029afb"
   },
   "selection": {
     "winner": null,
-    "reason": "Model architectures are not verified as equal"
+    "reason": "Source provenance is not verified against BASE SHA256 for: FP32, FP16, INT8; OpenVINO metadata must record the source hash"
   },
   "performance_leaders": {
     "fastest_inference": {
       "model": "INT8",
-      "value": 6.170661999931326,
+      "value": 9.161095333183766,
       "scope": "available models only; not a global recommendation"
     },
     "lowest_pipeline_p95": {
       "model": "INT8",
-      "value": 17.864891667037835,
+      "value": 24.504573327188456,
       "scope": "available models only; not a global recommendation"
     },
     "highest_pipeline_throughput": {
       "model": "INT8",
-      "value": 64.37506595770083,
+      "value": 48.241191292150134,
       "scope": "available models only; not a global recommendation"
     },
     "lowest_process_ram": {
-      "model": "FP32",
-      "value": 907.8543996710526,
+      "model": "BASE",
+      "value": 1049.4973958333333,
       "scope": "available models only; not a global recommendation"
     },
     "lowest_process_cpu": {
       "model": "INT8",
-      "value": 25.08876811594203,
+      "value": 13.041935483870969,
       "scope": "available models only; not a global recommendation"
     },
     "smallest_model": {
@@ -120,17 +130,253 @@
   },
   "results": [
     {
+      "name": "BASE",
+      "status": "ok",
+      "model_path": "C:\\ITC\\SistemaMultiagentes\\SistemaMultiagente\\Intel-Drone-Vision\\Model\\best.pt",
+      "model_dir": "C:\\ITC\\SistemaMultiagentes\\SistemaMultiagente\\Intel-Drone-Vision\\Model",
+      "model_size_mb": 5.2788,
+      "architecture": "YOLO11n",
+      "class_count": 1,
+      "class_names": {
+        "0": "person"
+      },
+      "metadata": {
+        "task": "detect",
+        "stride": [
+          8.0,
+          16.0,
+          32.0
+        ],
+        "model_yaml": "yolo11n.yaml",
+        "scale": "n"
+      },
+      "weight_storage_precision": "PyTorch checkpoint",
+      "runtime_execution_precision": "PyTorch selected device; precision not inferred",
+      "input_dimensions": [
+        1,
+        3,
+        640,
+        640
+      ],
+      "input_layout": "NCHW",
+      "output_dimensions": null,
+      "execution_devices": [
+        "cpu"
+      ],
+      "execution_device_names": [
+        "cpu"
+      ],
+      "model_loading_ms": 146.474399996805,
+      "model_compilation_ms": 0.0,
+      "parameter_count": null,
+      "source_model_id": "c7dfc844a3dc8ec9563584bc402a3459052c36479d63ec8af3f3171cb4029afb",
+      "weights_sha256": "c7dfc844a3dc8ec9563584bc402a3459052c36479d63ec8af3f3171cb4029afb",
+      "repetitions": [
+        {
+          "repetition": 1,
+          "timings": {
+            "pipeline_ms": {
+              "mean_ms": 31.883874000341166,
+              "stdev_ms": 3.997981203745127,
+              "min_ms": 21.50439999968512,
+              "max_ms": 45.670000006794,
+              "p50_ms": 31.91394999885233,
+              "p90_ms": 36.59066000254825,
+              "p95_ms": 38.28060500090942,
+              "p99_ms": 41.74900600046387
+            },
+            "predict_call_ms": {
+              "mean_ms": 31.883874000341166,
+              "stdev_ms": 3.997981203745127,
+              "min_ms": 21.50439999968512,
+              "max_ms": 45.670000006794,
+              "p50_ms": 31.91394999885233,
+              "p90_ms": 36.59066000254825,
+              "p95_ms": 38.28060500090942,
+              "p99_ms": 41.74900600046387
+            }
+          },
+          "samples_measured": 100
+        },
+        {
+          "repetition": 2,
+          "timings": {
+            "pipeline_ms": {
+              "mean_ms": 29.474401000479702,
+              "stdev_ms": 4.3862387302298975,
+              "min_ms": 17.869600000267383,
+              "max_ms": 41.45649999554735,
+              "p50_ms": 29.130949998943834,
+              "p90_ms": 35.914580001553986,
+              "p95_ms": 37.220265002179076,
+              "p99_ms": 38.302656996093006
+            },
+            "predict_call_ms": {
+              "mean_ms": 29.474401000479702,
+              "stdev_ms": 4.3862387302298975,
+              "min_ms": 17.869600000267383,
+              "max_ms": 41.45649999554735,
+              "p50_ms": 29.130949998943834,
+              "p90_ms": 35.914580001553986,
+              "p95_ms": 37.220265002179076,
+              "p99_ms": 38.302656996093006
+            }
+          },
+          "samples_measured": 100
+        },
+        {
+          "repetition": 3,
+          "timings": {
+            "pipeline_ms": {
+              "mean_ms": 29.44085199997062,
+              "stdev_ms": 3.987755055463029,
+              "min_ms": 20.1182999953744,
+              "max_ms": 42.248099998687394,
+              "p50_ms": 29.17294999861042,
+              "p90_ms": 34.694959995977115,
+              "p95_ms": 36.062540003695176,
+              "p99_ms": 38.20365300314736
+            },
+            "predict_call_ms": {
+              "mean_ms": 29.44085199997062,
+              "stdev_ms": 3.987755055463029,
+              "min_ms": 20.1182999953744,
+              "max_ms": 42.248099998687394,
+              "p50_ms": 29.17294999861042,
+              "p90_ms": 34.694959995977115,
+              "p95_ms": 36.062540003695176,
+              "p99_ms": 38.20365300314736
+            }
+          },
+          "samples_measured": 100
+        }
+      ],
+      "inference_latency_mean_ms": null,
+      "inference_latency_stdev_across_repetitions_ms": null,
+      "pipeline_latency_mean_ms": 30.266375666930497,
+      "pipeline_latency_stdev_across_repetitions_ms": 1.4008950809387946,
+      "inference_fps": null,
+      "pipeline_throughput_images_per_second": 33.039965240787495,
+      "resources": {
+        "process_cpu_avg_percent": 32.01305555555555,
+        "process_cpu_max_percent": 33.59583333333333,
+        "system_cpu_avg_percent": 52.67777777777778,
+        "process_ram_avg_mb": 1049.4973958333333,
+        "process_ram_max_mb": 1050.26953125,
+        "system_ram_avg_mb": 23675.448177083334,
+        "gpu_utilization_avg_percent": null,
+        "gpu_utilization_max_percent": null,
+        "gpu_memory_avg_mb": null,
+        "gpu_memory_max_mb": null,
+        "gpu_metric_note": "GPU metrics not applicable to selected device"
+      },
+      "predictions": {
+        "persona.jpg": [],
+        "persona1.jpg": [],
+        "persona10.jpg": [],
+        "persona11.jpg": [],
+        "persona12.jpg": [],
+        "persona13.jpg": [],
+        "persona3.jpg": [],
+        "persona4.jpg": [
+          {
+            "class_id": 0,
+            "confidence": 0.6383389234542847,
+            "box": [
+              882.43017578125,
+              911.2501831054688,
+              909.1705322265625,
+              964.0111083984375
+            ]
+          },
+          {
+            "class_id": 0,
+            "confidence": 0.4865362048149109,
+            "box": [
+              943.4723510742188,
+              67.42593383789062,
+              954.8406372070312,
+              97.96142578125
+            ]
+          }
+        ],
+        "persona5.jpg": [],
+        "persona6.jpg": [],
+        "persona7.jpg": [],
+        "persona8.jpg": [],
+        "persona9.jpg": [
+          {
+            "class_id": 0,
+            "confidence": 0.5567764043807983,
+            "box": [
+              1003.3998413085938,
+              351.8696594238281,
+              1026.11572265625,
+              399.3587951660156
+            ]
+          }
+        ]
+      },
+      "accuracy": {
+        "available": true,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "map50": 0.0,
+        "map50_95": 0.0,
+        "false_positives": 3,
+        "false_negatives": 13,
+        "ground_truth_person_boxes": 13
+      },
+      "prediction_agreement_vs_fp32": {
+        "status": "agreement only; FP32 is not ground truth",
+        "matched_images": 13,
+        "mean_agreement": 0.0,
+        "mean_confidence_difference": null,
+        "additional_detections": 3,
+        "missing_detections": 11
+      }
+    },
+    {
       "name": "FP32",
       "status": "ok",
       "model_dir": "C:\\ITC\\SistemaMultiagentes\\SistemaMultiagente\\Intel-Drone-Vision\\models\\person_fp32",
       "xml_path": "C:\\ITC\\SistemaMultiagentes\\SistemaMultiagente\\Intel-Drone-Vision\\models\\person_fp32\\best.xml",
       "model_size_mb": 10.3076,
-      "architecture": "unknown",
-      "class_count": null,
-      "class_names": {},
+      "architecture": "YOLO11n",
+      "class_count": 1,
+      "class_names": {
+        "0": "person"
+      },
       "metadata": {
-        "metadata_file": "C:\\ITC\\SistemaMultiagentes\\SistemaMultiagente\\Intel-Drone-Vision\\models\\person_fp32\\metadata.yaml",
-        "metadata_status": "PyYAML missing; metadata not parsed"
+        "description": "Ultralytics YOLO11n model trained on datasets\\yolo11n_personas\\data.yaml",
+        "author": "Ultralytics",
+        "date": "2026-12-09T13:43:32.641638-06:00",
+        "version": "8.4.231",
+        "license": "AGPL-3.0 License (https://ultralytics.com/license)",
+        "docs": "https://docs.ultralytics.com",
+        "stride": 32,
+        "task": "detect",
+        "head": "Detect",
+        "batch": 1,
+        "imgsz": [
+          640,
+          640
+        ],
+        "names": {
+          "0": "person"
+        },
+        "args": {
+          "data": null,
+          "batch": 1,
+          "fraction": 1.0,
+          "quantize": 32,
+          "nms": null,
+          "dynamic": false
+        },
+        "channels": 3,
+        "end2end": false,
+        "metadata_file": "C:\\ITC\\SistemaMultiagentes\\SistemaMultiagente\\Intel-Drone-Vision\\models\\person_fp32\\metadata.yaml"
       },
       "weight_storage_precision": "mixed/unknown",
       "constant_element_counts": {
@@ -163,8 +409,8 @@
         "Intel(R) Core(TM) Ultra 9 275HX"
       ],
       "runtime_execution_precision": "N/A — OpenVINO does not expose a reliable per-inference kernel precision for this benchmark; device/runtime may use mixed precision",
-      "model_loading_ms": 17.215299998497358,
-      "model_compilation_ms": 263.9607999990403,
+      "model_loading_ms": 129.20999999914784,
+      "model_compilation_ms": 350.87010000279406,
       "parameter_count": null,
       "source_model_id": null,
       "weights_bin_sha256": "d9b05edc4d968e0171ea9c4372d971735d889fe2cf2868d325b4983b8085e432",
@@ -173,44 +419,44 @@
           "repetition": 1,
           "timings": {
             "preprocessing_ms": {
-              "mean_ms": 6.710582000087015,
-              "stdev_ms": 1.422872075721103,
-              "min_ms": 4.213900003378512,
-              "max_ms": 12.075099999492522,
-              "p50_ms": 6.309099997451995,
-              "p90_ms": 7.918849999987286,
-              "p95_ms": 9.892594997836568,
-              "p99_ms": 11.86720000114292
+              "mean_ms": 3.163533999613719,
+              "stdev_ms": 0.7026560137881636,
+              "min_ms": 2.0087000011699274,
+              "max_ms": 6.287299998803064,
+              "p50_ms": 3.0634499998996034,
+              "p90_ms": 3.7515099982556417,
+              "p95_ms": 4.296130003785947,
+              "p99_ms": 6.198199997452321
             },
             "inference_ms": {
-              "mean_ms": 35.744022999751905,
-              "stdev_ms": 5.174402905488216,
-              "min_ms": 26.253099997120444,
-              "max_ms": 56.527200002165046,
-              "p50_ms": 35.12245000092662,
-              "p90_ms": 41.80713999994623,
-              "p95_ms": 44.123150001541944,
-              "p99_ms": 54.812915997354146
+              "mean_ms": 23.21947199998249,
+              "stdev_ms": 1.8406597384774717,
+              "min_ms": 18.725000001722947,
+              "max_ms": 27.98179999808781,
+              "p50_ms": 23.376400000415742,
+              "p90_ms": 25.331569999980275,
+              "p95_ms": 25.735289997101063,
+              "p99_ms": 27.667475003327127
             },
             "postprocessing_ms": {
-              "mean_ms": 23.2278509999378,
-              "stdev_ms": 4.0072078562699724,
-              "min_ms": 15.476699998544063,
-              "max_ms": 47.23539999758941,
-              "p50_ms": 23.577950001708814,
-              "p90_ms": 25.40258999906655,
-              "p95_ms": 26.079959999515268,
-              "p99_ms": 43.639719997663654
+              "mean_ms": 9.1105490004702,
+              "stdev_ms": 1.4299126137095088,
+              "min_ms": 6.828400000813417,
+              "max_ms": 12.595599997439422,
+              "p50_ms": 9.190999997372273,
+              "p90_ms": 10.998729999846544,
+              "p95_ms": 11.799320001591695,
+              "p99_ms": 12.55263400162221
             },
             "pipeline_ms": {
-              "mean_ms": 65.68245599977672,
-              "stdev_ms": 8.789467313392251,
-              "min_ms": 45.94369999904302,
-              "max_ms": 110.69120000320254,
-              "p50_ms": 65.22730000324373,
-              "p90_ms": 72.579689999111,
-              "p95_ms": 77.28666499569952,
-              "p99_ms": 110.15887699442828
+              "mean_ms": 35.49355500006641,
+              "stdev_ms": 3.219197067470855,
+              "min_ms": 29.00160000717733,
+              "max_ms": 43.24550000455929,
+              "p50_ms": 36.35565000149654,
+              "p90_ms": 38.92662999642198,
+              "p95_ms": 40.264569997088984,
+              "p99_ms": 42.33846199138498
             }
           },
           "samples_measured": 100
@@ -219,44 +465,44 @@
           "repetition": 2,
           "timings": {
             "preprocessing_ms": {
-              "mean_ms": 6.767185000317113,
-              "stdev_ms": 0.9424983980910908,
-              "min_ms": 4.185400001006201,
-              "max_ms": 11.206500003027031,
-              "p50_ms": 6.628950000958866,
-              "p90_ms": 7.575790000191773,
-              "p95_ms": 8.3879949979746,
-              "p99_ms": 10.13264700181026
+              "mean_ms": 3.4554980001121294,
+              "stdev_ms": 0.6701220836924097,
+              "min_ms": 2.43909999699099,
+              "max_ms": 6.832600003690459,
+              "p50_ms": 3.270200002589263,
+              "p90_ms": 3.9878799980215263,
+              "p95_ms": 4.661319993101642,
+              "p99_ms": 6.587179000562174
             },
             "inference_ms": {
-              "mean_ms": 36.15314699996816,
-              "stdev_ms": 4.928468710642602,
-              "min_ms": 25.831499999185326,
-              "max_ms": 45.63780000171391,
-              "p50_ms": 36.9733500010625,
-              "p90_ms": 41.673889998492086,
-              "p95_ms": 43.74803500086273,
-              "p99_ms": 45.230019001246546
+              "mean_ms": 24.91493899920897,
+              "stdev_ms": 2.0782423429825676,
+              "min_ms": 21.125599996594246,
+              "max_ms": 30.041099998925347,
+              "p50_ms": 24.505499997758307,
+              "p90_ms": 27.985100002115356,
+              "p95_ms": 28.618704996915767,
+              "p99_ms": 29.90042100100254
             },
             "postprocessing_ms": {
-              "mean_ms": 23.797371000291605,
-              "stdev_ms": 1.2107565423141933,
-              "min_ms": 18.689600001380313,
-              "max_ms": 29.850200000510085,
-              "p50_ms": 23.892249999335036,
-              "p90_ms": 24.65583000011975,
-              "p95_ms": 25.181265001447173,
-              "p99_ms": 25.940096001468213
+              "mean_ms": 10.151756999985082,
+              "stdev_ms": 1.2074565162899553,
+              "min_ms": 8.911400000215508,
+              "max_ms": 16.99419999931706,
+              "p50_ms": 9.854750001977663,
+              "p90_ms": 11.451500000839587,
+              "p95_ms": 12.141114999394631,
+              "p99_ms": 14.097757000563448
             },
             "pipeline_ms": {
-              "mean_ms": 66.71770300057688,
-              "stdev_ms": 5.343458023242917,
-              "min_ms": 55.62650000138092,
-              "max_ms": 77.12809999793535,
-              "p50_ms": 67.28079999993497,
-              "p90_ms": 73.23547000232793,
-              "p95_ms": 74.55403999974806,
-              "p99_ms": 76.72467499822233
+              "mean_ms": 38.52219399930618,
+              "stdev_ms": 3.091199919652142,
+              "min_ms": 33.30640000058338,
+              "max_ms": 49.842500004160684,
+              "p50_ms": 38.08779999963008,
+              "p90_ms": 42.71560000270256,
+              "p95_ms": 44.59751500180573,
+              "p99_ms": 46.76855000077923
             }
           },
           "samples_measured": 100
@@ -265,62 +511,62 @@
           "repetition": 3,
           "timings": {
             "preprocessing_ms": {
-              "mean_ms": 6.667155999894021,
-              "stdev_ms": 0.6946242140527827,
-              "min_ms": 5.405500000051688,
-              "max_ms": 9.028600001329323,
-              "p50_ms": 6.657899999481742,
-              "p90_ms": 7.284229998913361,
-              "p95_ms": 8.390930002315145,
-              "p99_ms": 8.763478003056663
+              "mean_ms": 3.4134530003211694,
+              "stdev_ms": 0.6920719411365912,
+              "min_ms": 2.4832999988575466,
+              "max_ms": 6.6793000005418435,
+              "p50_ms": 3.2637000003887806,
+              "p90_ms": 3.893379995861323,
+              "p95_ms": 4.312490003212586,
+              "p99_ms": 6.487338993902086
             },
             "inference_ms": {
-              "mean_ms": 31.675704000263067,
-              "stdev_ms": 3.5349884604652595,
-              "min_ms": 25.671599996712757,
-              "max_ms": 43.05420000309823,
-              "p50_ms": 31.27640000093379,
-              "p90_ms": 36.14333999976225,
-              "p95_ms": 38.384225001209415,
-              "p99_ms": 41.61681899982796
+              "mean_ms": 24.653198999585584,
+              "stdev_ms": 1.4874017443197394,
+              "min_ms": 21.847399999387562,
+              "max_ms": 30.380299998796545,
+              "p50_ms": 24.339099996723235,
+              "p90_ms": 26.760870000725845,
+              "p95_ms": 27.805039997474523,
+              "p99_ms": 28.742938999857877
             },
             "postprocessing_ms": {
-              "mean_ms": 23.5794590000296,
-              "stdev_ms": 1.0016216992769271,
-              "min_ms": 18.696099999942817,
-              "max_ms": 25.947699999960605,
-              "p50_ms": 23.700450001342688,
-              "p90_ms": 24.80349000179558,
-              "p95_ms": 24.92981499963207,
-              "p99_ms": 25.608426998915093
+              "mean_ms": 9.91379599989159,
+              "stdev_ms": 1.0549170814666557,
+              "min_ms": 8.85270000435412,
+              "max_ms": 13.049399996816646,
+              "p50_ms": 9.462999998504529,
+              "p90_ms": 11.71594000334153,
+              "p95_ms": 12.201980004829238,
+              "p99_ms": 12.923373002413427
             },
             "pipeline_ms": {
-              "mean_ms": 61.92231900018669,
-              "stdev_ms": 3.7613805455781786,
-              "min_ms": 53.3140999978059,
-              "max_ms": 73.49740000427119,
-              "p50_ms": 61.64280000120925,
-              "p90_ms": 66.03520000280696,
-              "p95_ms": 68.94724500052689,
-              "p99_ms": 72.23406100085413
+              "mean_ms": 37.98044799979834,
+              "stdev_ms": 2.21676685953007,
+              "min_ms": 33.69219999149209,
+              "max_ms": 43.636200003675185,
+              "p50_ms": 37.34930000064196,
+              "p90_ms": 41.39948000301956,
+              "p95_ms": 42.09027999640966,
+              "p99_ms": 43.08546300235321
             }
           },
           "samples_measured": 100
         }
       ],
-      "inference_latency_mean_ms": 34.52429133332771,
-      "inference_latency_stdev_across_repetitions_ms": 2.4754157140691517,
-      "pipeline_latency_mean_ms": 64.77415933351342,
-      "pipeline_latency_stdev_across_repetitions_ms": 2.5234260546444203,
-      "inference_fps": 28.965113008262072,
-      "pipeline_throughput_images_per_second": 15.438255166711384,
+      "inference_latency_mean_ms": 24.262536666259013,
+      "inference_latency_stdev_across_repetitions_ms": 0.9127512697206359,
+      "pipeline_latency_mean_ms": 37.332065666390314,
+      "pipeline_latency_stdev_across_repetitions_ms": 1.615073770648189,
+      "inference_fps": 41.215805822589935,
+      "pipeline_throughput_images_per_second": 26.786623835291547,
       "resources": {
-        "process_cpu_avg_percent": 31.884473684210526,
-        "process_cpu_max_percent": 46.479166666666664,
-        "system_cpu_avg_percent": 48.77473684210526,
-        "process_ram_avg_mb": 907.8543996710526,
-        "process_ram_max_mb": 909.96484375,
-        "system_ram_avg_mb": 28190.352097039475,
+        "process_cpu_avg_percent": 41.05096726190476,
+        "process_cpu_max_percent": 58.229166666666664,
+        "system_cpu_avg_percent": 64.39821428571429,
+        "process_ram_avg_mb": 1080.3108956473213,
+        "process_ram_max_mb": 1082.19140625,
+        "system_ram_avg_mb": 23538.55496651786,
         "gpu_utilization_avg_percent": null,
         "gpu_utilization_max_percent": null,
         "gpu_memory_avg_mb": null,
@@ -457,7 +703,17 @@
         ],
         "persona9.jpg": []
       },
-      "accuracy": null
+      "accuracy": {
+        "available": true,
+        "precision": 0.2727272727272727,
+        "recall": 0.23076923076923078,
+        "f1": 0.24999999999999994,
+        "map50": 0.1253281159013925,
+        "map50_95": 0.05416277178627686,
+        "false_positives": 8,
+        "false_negatives": 10,
+        "ground_truth_person_boxes": 13
+      }
     },
     {
       "name": "FP16",
@@ -465,12 +721,40 @@
       "model_dir": "C:\\ITC\\SistemaMultiagentes\\SistemaMultiagente\\Intel-Drone-Vision\\models\\person_fp16",
       "xml_path": "C:\\ITC\\SistemaMultiagentes\\SistemaMultiagente\\Intel-Drone-Vision\\models\\person_fp16\\best.xml",
       "model_size_mb": 5.4125,
-      "architecture": "unknown",
-      "class_count": null,
-      "class_names": {},
+      "architecture": "YOLO11n",
+      "class_count": 1,
+      "class_names": {
+        "0": "person"
+      },
       "metadata": {
-        "metadata_file": "C:\\ITC\\SistemaMultiagentes\\SistemaMultiagente\\Intel-Drone-Vision\\models\\person_fp16\\metadata.yaml",
-        "metadata_status": "PyYAML missing; metadata not parsed"
+        "description": "Ultralytics YOLO11n model trained on datasets\\yolo11n_personas\\data.yaml",
+        "author": "Ultralytics",
+        "date": "2026-12-09T13:42:21.126193-06:00",
+        "version": "8.4.231",
+        "license": "AGPL-3.0 License (https://ultralytics.com/license)",
+        "docs": "https://docs.ultralytics.com",
+        "stride": 32,
+        "task": "detect",
+        "head": "Detect",
+        "batch": 1,
+        "imgsz": [
+          640,
+          640
+        ],
+        "names": {
+          "0": "person"
+        },
+        "args": {
+          "data": null,
+          "batch": 1,
+          "fraction": 1.0,
+          "quantize": 16,
+          "nms": null,
+          "dynamic": false
+        },
+        "channels": 3,
+        "end2end": false,
+        "metadata_file": "C:\\ITC\\SistemaMultiagentes\\SistemaMultiagente\\Intel-Drone-Vision\\models\\person_fp16\\metadata.yaml"
       },
       "weight_storage_precision": "mixed/unknown",
       "constant_element_counts": {
@@ -504,8 +788,8 @@
         "Intel(R) Core(TM) Ultra 9 275HX"
       ],
       "runtime_execution_precision": "N/A — OpenVINO does not expose a reliable per-inference kernel precision for this benchmark; device/runtime may use mixed precision",
-      "model_loading_ms": 18.316100002266467,
-      "model_compilation_ms": 596.3629999969271,
+      "model_loading_ms": 17.965699997148477,
+      "model_compilation_ms": 219.1915000003064,
       "parameter_count": null,
       "source_model_id": null,
       "weights_bin_sha256": "7711bd45840f75d678c0612a26aa84fe7dedd97b6d743f4070ff78bbea41cd18",
@@ -514,44 +798,44 @@
           "repetition": 1,
           "timings": {
             "preprocessing_ms": {
-              "mean_ms": 6.688765000035346,
-              "stdev_ms": 0.6834776917558194,
-              "min_ms": 5.371300001570489,
-              "max_ms": 9.739899996930035,
-              "p50_ms": 6.644099999903119,
-              "p90_ms": 7.171939999534515,
-              "p95_ms": 7.689704998483647,
-              "p99_ms": 9.043434998857268
+              "mean_ms": 3.352998999762349,
+              "stdev_ms": 0.7535145485274535,
+              "min_ms": 2.4443000002065673,
+              "max_ms": 7.572599999548402,
+              "p50_ms": 3.2263499997498,
+              "p90_ms": 3.7008500054071187,
+              "p95_ms": 3.8703300004272023,
+              "p99_ms": 6.52616999825114
             },
             "inference_ms": {
-              "mean_ms": 31.047056000024895,
-              "stdev_ms": 3.868331979379308,
-              "min_ms": 25.02019999883487,
-              "max_ms": 44.438100001571,
-              "p50_ms": 30.07774999969115,
-              "p90_ms": 36.1602800021501,
-              "p95_ms": 38.50168000026315,
-              "p99_ms": 42.52027199916484
+              "mean_ms": 24.248886999994284,
+              "stdev_ms": 1.4851711411349846,
+              "min_ms": 21.423400001367554,
+              "max_ms": 28.81649999471847,
+              "p50_ms": 24.059949999355013,
+              "p90_ms": 26.39750999660464,
+              "p95_ms": 27.362305003407528,
+              "p99_ms": 28.37822699977551
             },
             "postprocessing_ms": {
-              "mean_ms": 23.459573999898566,
-              "stdev_ms": 1.3703887388659974,
-              "min_ms": 18.658299999515293,
-              "max_ms": 25.71639999951003,
-              "p50_ms": 23.741949999021017,
-              "p90_ms": 24.522529999012477,
-              "p95_ms": 24.906774997361936,
-              "p99_ms": 25.662742001513834
+              "mean_ms": 9.576685999854817,
+              "stdev_ms": 0.7897190176744764,
+              "min_ms": 8.861499998602085,
+              "max_ms": 11.735100000805687,
+              "p50_ms": 9.239049999450799,
+              "p90_ms": 10.852940000768283,
+              "p95_ms": 11.511045002771425,
+              "p99_ms": 11.672234997531632
             },
             "pipeline_ms": {
-              "mean_ms": 61.19539499995881,
-              "stdev_ms": 4.224676892287244,
-              "min_ms": 53.47110000002431,
-              "max_ms": 75.55920000231708,
-              "p50_ms": 60.32585000139079,
-              "p90_ms": 66.92448999929184,
-              "p95_ms": 68.8141850010652,
-              "p99_ms": 73.30625699811209
+              "mean_ms": 37.17857199961145,
+              "stdev_ms": 1.8798350281767378,
+              "min_ms": 33.670100005110726,
+              "max_ms": 41.88580000482034,
+              "p50_ms": 36.938249995728256,
+              "p90_ms": 39.971479999803705,
+              "p95_ms": 40.885859987247386,
+              "p99_ms": 41.83946799777914
             }
           },
           "samples_measured": 100
@@ -560,44 +844,44 @@
           "repetition": 2,
           "timings": {
             "preprocessing_ms": {
-              "mean_ms": 6.626304999736021,
-              "stdev_ms": 0.6668438464712354,
-              "min_ms": 5.547599997953512,
-              "max_ms": 9.037600000738166,
-              "p50_ms": 6.575499997779843,
-              "p90_ms": 7.199050000781424,
-              "p95_ms": 8.167449999564269,
-              "p99_ms": 8.736936998357125
+              "mean_ms": 3.457141000108095,
+              "stdev_ms": 0.8497834894960666,
+              "min_ms": 2.3683000035816804,
+              "max_ms": 7.929699997475836,
+              "p50_ms": 3.259649998653913,
+              "p90_ms": 3.9700500004983037,
+              "p95_ms": 4.380294994916766,
+              "p99_ms": 7.475883999431974
             },
             "inference_ms": {
-              "mean_ms": 31.10852600009821,
-              "stdev_ms": 4.107157999987121,
-              "min_ms": 25.475999998889165,
-              "max_ms": 46.07899999973597,
-              "p50_ms": 29.918599999291473,
-              "p90_ms": 37.46621999925992,
-              "p95_ms": 39.69343999851844,
-              "p99_ms": 41.55351200053703
+              "mean_ms": 24.342408999582403,
+              "stdev_ms": 1.0261559345952904,
+              "min_ms": 21.894500001508277,
+              "max_ms": 27.203099998587277,
+              "p50_ms": 24.328999996214407,
+              "p90_ms": 25.769350002519786,
+              "p95_ms": 26.07120000102441,
+              "p99_ms": 27.163103996572318
             },
             "postprocessing_ms": {
-              "mean_ms": 23.402458999880764,
-              "stdev_ms": 1.4771280804638456,
-              "min_ms": 18.638500001543434,
-              "max_ms": 25.35100000022794,
-              "p50_ms": 23.82740000030026,
-              "p90_ms": 24.583419998452882,
-              "p95_ms": 24.857784999039723,
-              "p99_ms": 25.18230399786262
+              "mean_ms": 9.677098000756814,
+              "stdev_ms": 1.01823858376838,
+              "min_ms": 8.799099996394943,
+              "max_ms": 12.800600001355633,
+              "p50_ms": 9.168599997792626,
+              "p90_ms": 11.51466000083019,
+              "p95_ms": 11.750655000287225,
+              "p99_ms": 12.53834899973299
             },
             "pipeline_ms": {
-              "mean_ms": 61.137289999714994,
-              "stdev_ms": 4.31981760019594,
-              "min_ms": 52.70309999832534,
-              "max_ms": 77.8801000014937,
-              "p50_ms": 60.418449998906,
-              "p90_ms": 67.04663999953482,
-              "p95_ms": 68.40592500102503,
-              "p99_ms": 72.66111700162585
+              "mean_ms": 37.47664800044731,
+              "stdev_ms": 1.6409261006349087,
+              "min_ms": 34.07370000059018,
+              "max_ms": 42.273400009435136,
+              "p50_ms": 37.10580000188202,
+              "p90_ms": 39.732899997761706,
+              "p95_ms": 40.42627499475202,
+              "p99_ms": 41.09638899346465
             }
           },
           "samples_measured": 100
@@ -606,62 +890,62 @@
           "repetition": 3,
           "timings": {
             "preprocessing_ms": {
-              "mean_ms": 6.403556000077515,
-              "stdev_ms": 0.7726644764464842,
-              "min_ms": 4.9968999992415775,
-              "max_ms": 10.132199997315183,
-              "p50_ms": 6.261750000703614,
-              "p90_ms": 7.11224000006041,
-              "p95_ms": 7.841145002566917,
-              "p99_ms": 8.79807599874767
+              "mean_ms": 3.715488000161713,
+              "stdev_ms": 0.9716583798713991,
+              "min_ms": 2.5358000057167374,
+              "max_ms": 9.07250000454951,
+              "p50_ms": 3.5701499982678797,
+              "p90_ms": 4.1584099977626465,
+              "p95_ms": 4.989294995539236,
+              "p99_ms": 8.0462659985642
             },
             "inference_ms": {
-              "mean_ms": 32.62353699992673,
-              "stdev_ms": 3.584743780877445,
-              "min_ms": 26.36290000009467,
-              "max_ms": 49.663699999655364,
-              "p50_ms": 32.51250000175787,
-              "p90_ms": 37.51034000233631,
-              "p95_ms": 38.81570999856194,
-              "p99_ms": 40.845770000196396
+              "mean_ms": 27.520653999890783,
+              "stdev_ms": 2.9839950323794056,
+              "min_ms": 22.74510000279406,
+              "max_ms": 45.575099997222424,
+              "p50_ms": 27.290800000628224,
+              "p90_ms": 30.674119998730017,
+              "p95_ms": 31.757530002869316,
+              "p99_ms": 34.3874070008315
             },
             "postprocessing_ms": {
-              "mean_ms": 23.401815999895916,
-              "stdev_ms": 1.907157689905772,
-              "min_ms": 18.68500000273343,
-              "max_ms": 29.01189999829512,
-              "p50_ms": 23.223599999255384,
-              "p90_ms": 26.076899998952282,
-              "p95_ms": 27.05672999873059,
-              "p99_ms": 28.03377999851364
+              "mean_ms": 10.29701700026635,
+              "stdev_ms": 1.0618006067818997,
+              "min_ms": 8.944100001826882,
+              "max_ms": 16.554599998926278,
+              "p50_ms": 10.0166000011086,
+              "p90_ms": 11.488049996114569,
+              "p95_ms": 12.211920000845566,
+              "p99_ms": 13.090887002617837
             },
             "pipeline_ms": {
-              "mean_ms": 62.42890899990016,
-              "stdev_ms": 4.774733645210894,
-              "min_ms": 51.82570000397391,
-              "max_ms": 79.81429999927059,
-              "p50_ms": 62.07149999863759,
-              "p90_ms": 69.23683999921195,
-              "p95_ms": 70.93747000290023,
-              "p99_ms": 78.23950699774288
+              "mean_ms": 41.53315900031885,
+              "stdev_ms": 3.7962566453828774,
+              "min_ms": 34.921100006613415,
+              "max_ms": 65.57889999385225,
+              "p50_ms": 41.403950006497325,
+              "p90_ms": 45.17592000192962,
+              "p95_ms": 46.17277000252216,
+              "p99_ms": 49.13806898963239
             }
           },
           "samples_measured": 100
         }
       ],
-      "inference_latency_mean_ms": 31.59303966668328,
-      "inference_latency_stdev_across_repetitions_ms": 0.8929659599299687,
-      "pipeline_latency_mean_ms": 61.587197999857985,
-      "pipeline_latency_stdev_across_repetitions_ms": 0.7295218320635294,
-      "inference_fps": 31.65254152656159,
-      "pipeline_throughput_images_per_second": 16.237140712300402,
+      "inference_latency_mean_ms": 25.37064999982249,
+      "inference_latency_stdev_across_repetitions_ms": 1.8625451649111722,
+      "pipeline_latency_mean_ms": 38.729459666792536,
+      "pipeline_latency_stdev_across_repetitions_ms": 2.4326446082772724,
+      "inference_fps": 39.41562395945696,
+      "pipeline_throughput_images_per_second": 25.820138173975643,
       "resources": {
-        "process_cpu_avg_percent": 33.889768518518515,
-        "process_cpu_max_percent": 47.4125,
-        "system_cpu_avg_percent": 42.026666666666664,
-        "process_ram_avg_mb": 918.6,
-        "process_ram_max_mb": 919.88671875,
-        "system_ram_avg_mb": 28352.366536458332,
+        "process_cpu_avg_percent": 41.729382183908044,
+        "process_cpu_max_percent": 56.62916666666666,
+        "system_cpu_avg_percent": 67.07758620689656,
+        "process_ram_avg_mb": 1090.5109779094828,
+        "process_ram_max_mb": 1091.3515625,
+        "system_ram_avg_mb": 23667.214237607757,
         "gpu_utilization_avg_percent": null,
         "gpu_utilization_max_percent": null,
         "gpu_memory_avg_mb": null,
@@ -798,7 +1082,17 @@
         ],
         "persona9.jpg": []
       },
-      "accuracy": null,
+      "accuracy": {
+        "available": true,
+        "precision": 0.2727272727272727,
+        "recall": 0.23076923076923078,
+        "f1": 0.24999999999999994,
+        "map50": 0.12528740084114942,
+        "map50_95": 0.054147240612520235,
+        "false_positives": 8,
+        "false_negatives": 10,
+        "ground_truth_person_boxes": 13
+      },
       "prediction_agreement_vs_fp32": {
         "status": "agreement only; FP32 is not ground truth",
         "matched_images": 13,
@@ -814,12 +1108,40 @@
       "model_dir": "C:\\ITC\\SistemaMultiagentes\\SistemaMultiagente\\Intel-Drone-Vision\\models\\person_int8",
       "xml_path": "C:\\ITC\\SistemaMultiagentes\\SistemaMultiagente\\Intel-Drone-Vision\\models\\person_int8\\best.xml",
       "model_size_mb": 3.2655,
-      "architecture": "unknown",
-      "class_count": null,
-      "class_names": {},
+      "architecture": "YOLO11n",
+      "class_count": 1,
+      "class_names": {
+        "0": "person"
+      },
       "metadata": {
-        "metadata_file": "C:\\ITC\\SistemaMultiagentes\\SistemaMultiagente\\Intel-Drone-Vision\\models\\person_int8\\metadata.yaml",
-        "metadata_status": "PyYAML missing; metadata not parsed"
+        "description": "Ultralytics YOLO11n model trained on datasets\\yolo11n_personas\\data.yaml",
+        "author": "Ultralytics",
+        "date": "2026-12-09T13:47:40.921728-06:00",
+        "version": "8.4.231",
+        "license": "AGPL-3.0 License (https://ultralytics.com/license)",
+        "docs": "https://docs.ultralytics.com",
+        "stride": 32,
+        "task": "detect",
+        "head": "Detect",
+        "batch": 1,
+        "imgsz": [
+          640,
+          640
+        ],
+        "names": {
+          "0": "person"
+        },
+        "args": {
+          "data": "./datasets/person_calibration.yaml",
+          "batch": 1,
+          "fraction": 1.0,
+          "quantize": 8,
+          "nms": null,
+          "dynamic": false
+        },
+        "channels": 3,
+        "end2end": false,
+        "metadata_file": "C:\\ITC\\SistemaMultiagentes\\SistemaMultiagente\\Intel-Drone-Vision\\models\\person_int8\\metadata.yaml"
       },
       "weight_storage_precision": "mixed/unknown",
       "constant_element_counts": {
@@ -853,8 +1175,8 @@
         "Intel(R) Core(TM) Ultra 9 275HX"
       ],
       "runtime_execution_precision": "N/A — OpenVINO does not expose a reliable per-inference kernel precision for this benchmark; device/runtime may use mixed precision",
-      "model_loading_ms": 77.20039999912842,
-      "model_compilation_ms": 1500.1338000001851,
+      "model_loading_ms": 23.03659999597585,
+      "model_compilation_ms": 596.0733000028995,
       "parameter_count": null,
       "source_model_id": null,
       "weights_bin_sha256": "df1b4723ab57447259ef8664e6b3515ad7e93ef808775ce7499432ebfde1f927",
@@ -863,44 +1185,44 @@
           "repetition": 1,
           "timings": {
             "preprocessing_ms": {
-              "mean_ms": 2.968720999924699,
-              "stdev_ms": 0.5806002238948124,
-              "min_ms": 1.9117000010737684,
-              "max_ms": 5.2300999996077735,
-              "p50_ms": 2.8149000008852454,
-              "p90_ms": 3.638899998259148,
-              "p95_ms": 4.131310000411759,
-              "p99_ms": 4.798856000561503
+              "mean_ms": 3.3484379995934432,
+              "stdev_ms": 0.6895726004263949,
+              "min_ms": 2.3194999957922846,
+              "max_ms": 6.922599997778889,
+              "p50_ms": 3.2504000009794254,
+              "p90_ms": 3.88643999613123,
+              "p95_ms": 4.370839998955489,
+              "p99_ms": 6.757567001695862
             },
             "inference_ms": {
-              "mean_ms": 6.617335999908391,
-              "stdev_ms": 1.1385916867374661,
-              "min_ms": 4.769299997860799,
-              "max_ms": 10.567400000581983,
-              "p50_ms": 6.328350000330829,
-              "p90_ms": 8.46865999919828,
-              "p95_ms": 8.760575000087556,
-              "p99_ms": 9.9468680008431
+              "mean_ms": 9.832559000060428,
+              "stdev_ms": 1.2620615353788946,
+              "min_ms": 7.259199999680277,
+              "max_ms": 13.573899996117689,
+              "p50_ms": 9.763249996467493,
+              "p90_ms": 11.38862000007066,
+              "p95_ms": 12.270245001491276,
+              "p99_ms": 13.10721399371687
             },
             "postprocessing_ms": {
-              "mean_ms": 6.3671690002593095,
-              "stdev_ms": 0.24162914370058822,
-              "min_ms": 6.068100003176369,
-              "max_ms": 7.4034999997820705,
-              "p50_ms": 6.310950000624871,
-              "p90_ms": 6.672219997562934,
-              "p95_ms": 6.819714999619464,
-              "p99_ms": 7.237675001269964
+              "mean_ms": 8.887027000455419,
+              "stdev_ms": 0.8138281068731856,
+              "min_ms": 6.3005999982124195,
+              "max_ms": 11.84099999954924,
+              "p50_ms": 8.790550000412622,
+              "p90_ms": 9.846479998668656,
+              "p95_ms": 10.195235002902335,
+              "p99_ms": 11.027517000038646
             },
             "pipeline_ms": {
-              "mean_ms": 15.9532260000924,
-              "stdev_ms": 1.2646684599662408,
-              "min_ms": 13.45709999804967,
-              "max_ms": 20.33049999954528,
-              "p50_ms": 15.653450000172597,
-              "p90_ms": 17.797949996383977,
-              "p95_ms": 18.254814995270863,
-              "p99_ms": 19.686207998965987
+              "mean_ms": 22.06802400010929,
+              "stdev_ms": 2.2089382370950252,
+              "min_ms": 16.886500001419336,
+              "max_ms": 27.97640000062529,
+              "p50_ms": 21.866200000658864,
+              "p90_ms": 25.300829998741392,
+              "p95_ms": 26.1718249952537,
+              "p99_ms": 27.031939997832527
             }
           },
           "samples_measured": 100
@@ -909,44 +1231,44 @@
           "repetition": 2,
           "timings": {
             "preprocessing_ms": {
-              "mean_ms": 3.086395000027551,
-              "stdev_ms": 0.8298745640994353,
-              "min_ms": 1.8072999992000405,
-              "max_ms": 7.060700001602527,
-              "p50_ms": 2.8485000002547167,
-              "p90_ms": 3.8587600003666007,
-              "p95_ms": 4.069755002456077,
-              "p99_ms": 6.131980999816737
+              "mean_ms": 3.063308999480796,
+              "stdev_ms": 0.4964043324103238,
+              "min_ms": 1.915199994982686,
+              "max_ms": 5.264399995212443,
+              "p50_ms": 3.0528000024787616,
+              "p90_ms": 3.4282000015082295,
+              "p95_ms": 4.011059999538702,
+              "p99_ms": 4.8658260000229365
             },
             "inference_ms": {
-              "mean_ms": 5.897490000024845,
-              "stdev_ms": 0.9506076534963576,
-              "min_ms": 4.611700001987629,
-              "max_ms": 9.17450000270037,
-              "p50_ms": 5.5613499989704,
-              "p90_ms": 7.434820002526976,
-              "p95_ms": 7.909364999795798,
-              "p99_ms": 8.413586000096988
+              "mean_ms": 8.90638399963791,
+              "stdev_ms": 1.4752417885101106,
+              "min_ms": 5.906500002311077,
+              "max_ms": 13.869100002921186,
+              "p50_ms": 8.695099997567013,
+              "p90_ms": 11.304579998977715,
+              "p95_ms": 11.786774997381142,
+              "p99_ms": 12.323808999135515
             },
             "postprocessing_ms": {
-              "mean_ms": 6.280887000211806,
-              "stdev_ms": 0.19524510133339654,
-              "min_ms": 6.024399997841101,
-              "max_ms": 6.977699998969911,
-              "p50_ms": 6.235200000446639,
-              "p90_ms": 6.539299999712966,
-              "p95_ms": 6.64443499972549,
-              "p99_ms": 6.969087001816661
+              "mean_ms": 7.935054999979911,
+              "stdev_ms": 0.6538901725395562,
+              "min_ms": 6.34130000253208,
+              "max_ms": 9.782699999050237,
+              "p50_ms": 8.062300003075507,
+              "p90_ms": 8.583690000523347,
+              "p95_ms": 8.751874998779385,
+              "p99_ms": 9.279879002424424
             },
             "pipeline_ms": {
-              "mean_ms": 15.264772000264202,
-              "stdev_ms": 1.3389768210010515,
-              "min_ms": 12.798100000509294,
-              "max_ms": 18.86700000613928,
-              "p50_ms": 15.152450003370177,
-              "p90_ms": 17.175650000353926,
-              "p95_ms": 17.810560005273146,
-              "p99_ms": 18.796314004539454
+              "mean_ms": 19.904747999098618,
+              "stdev_ms": 2.112318638446344,
+              "min_ms": 14.926399999239948,
+              "max_ms": 25.41610000480432,
+              "p50_ms": 19.782999992457917,
+              "p90_ms": 22.7448599980562,
+              "p95_ms": 23.610609993193066,
+              "p99_ms": 25.046433992029055
             }
           },
           "samples_measured": 100
@@ -955,62 +1277,62 @@
           "repetition": 3,
           "timings": {
             "preprocessing_ms": {
-              "mean_ms": 3.0333190000237664,
-              "stdev_ms": 0.7184861370192711,
-              "min_ms": 1.817300002585398,
-              "max_ms": 5.914699999266304,
-              "p50_ms": 2.71575000078883,
-              "p90_ms": 3.8744999994378304,
-              "p95_ms": 4.062335000526217,
-              "p99_ms": 4.886980999981466
+              "mean_ms": 3.1310570000641746,
+              "stdev_ms": 0.5549439817448716,
+              "min_ms": 2.250800003821496,
+              "max_ms": 5.899499999941327,
+              "p50_ms": 3.0427999954554252,
+              "p90_ms": 3.507710003032116,
+              "p95_ms": 4.037140000218641,
+              "p99_ms": 5.849406000270392
             },
             "inference_ms": {
-              "mean_ms": 5.997159999860742,
-              "stdev_ms": 0.8776599328533409,
-              "min_ms": 4.812099999981001,
-              "max_ms": 10.473700000147801,
-              "p50_ms": 5.837349999637809,
-              "p90_ms": 6.780049998633331,
-              "p95_ms": 7.066845002373156,
-              "p99_ms": 10.353414999044617
+              "mean_ms": 8.744342999852961,
+              "stdev_ms": 1.1238376078497276,
+              "min_ms": 6.561800000781659,
+              "max_ms": 13.207500000135042,
+              "p50_ms": 8.619050000561401,
+              "p90_ms": 9.794860002875794,
+              "p95_ms": 10.253640004884799,
+              "p99_ms": 12.80625299899839
             },
             "postprocessing_ms": {
-              "mean_ms": 6.35341699970013,
-              "stdev_ms": 0.2599077107744871,
-              "min_ms": 6.020000000717118,
-              "max_ms": 8.038200001465157,
-              "p50_ms": 6.308999998509535,
-              "p90_ms": 6.554019997929572,
-              "p95_ms": 6.7446849981934065,
-              "p99_ms": 7.235705999191855
+              "mean_ms": 8.339346999564441,
+              "stdev_ms": 0.33086679411056763,
+              "min_ms": 7.863699996960349,
+              "max_ms": 9.793299999728333,
+              "p50_ms": 8.26154999958817,
+              "p90_ms": 8.69380999574787,
+              "p95_ms": 9.020479994796915,
+              "p99_ms": 9.405715001776118
             },
             "pipeline_ms": {
-              "mean_ms": 15.383895999584638,
-              "stdev_ms": 1.3482665200008703,
-              "min_ms": 13.23930000216933,
-              "max_ms": 21.19969999694149,
-              "p50_ms": 15.086399998835986,
-              "p90_ms": 16.76668000218342,
-              "p95_ms": 17.529300000569492,
-              "p99_ms": 20.690146999477296
+              "mean_ms": 20.214746999481576,
+              "stdev_ms": 1.4245982712265828,
+              "min_ms": 17.58420000987826,
+              "max_ms": 25.84349999233382,
+              "p50_ms": 19.92989999052952,
+              "p90_ms": 21.585540001251502,
+              "p95_ms": 23.731284993118607,
+              "p99_ms": 24.7918229943025
             }
           },
           "samples_measured": 100
         }
       ],
-      "inference_latency_mean_ms": 6.170661999931326,
-      "inference_latency_stdev_across_repetitions_ms": 0.39002791426826794,
-      "pipeline_latency_mean_ms": 15.53396466664708,
-      "pipeline_latency_stdev_across_repetitions_ms": 0.3679438559009847,
-      "inference_fps": 162.05716663967806,
-      "pipeline_throughput_images_per_second": 64.37506595770083,
+      "inference_latency_mean_ms": 9.161095333183766,
+      "inference_latency_stdev_across_repetitions_ms": 0.5871217193686635,
+      "pipeline_latency_mean_ms": 20.72917299956316,
+      "pipeline_latency_stdev_across_repetitions_ms": 1.1697932921277738,
+      "inference_fps": 109.15725288631712,
+      "pipeline_throughput_images_per_second": 48.241191292150134,
       "resources": {
-        "process_cpu_avg_percent": 25.08876811594203,
-        "process_cpu_max_percent": 286.55,
-        "system_cpu_avg_percent": 24.76086956521739,
-        "process_ram_avg_mb": 918.6008831521739,
-        "process_ram_max_mb": 919.78515625,
-        "system_ram_avg_mb": 28346.378736413044,
+        "process_cpu_avg_percent": 13.041935483870969,
+        "process_cpu_max_percent": 18.150000000000002,
+        "system_cpu_avg_percent": 34.54838709677419,
+        "process_ram_avg_mb": 1089.9097782258063,
+        "process_ram_max_mb": 1091.19921875,
+        "system_ram_avg_mb": 23655.19228830645,
         "gpu_utilization_avg_percent": null,
         "gpu_utilization_max_percent": null,
         "gpu_memory_avg_mb": null,
@@ -1137,7 +1459,17 @@
         ],
         "persona9.jpg": []
       },
-      "accuracy": null,
+      "accuracy": {
+        "available": true,
+        "precision": 0.3,
+        "recall": 0.23076923076923078,
+        "f1": 0.2608695652173913,
+        "map50": 0.12564299433668677,
+        "map50_95": 0.05491618950324254,
+        "false_positives": 7,
+        "false_negatives": 10,
+        "ground_truth_person_boxes": 13
+      },
       "prediction_agreement_vs_fp32": {
         "status": "agreement only; FP32 is not ground truth",
         "matched_images": 13,
@@ -1153,6 +1485,8 @@
     "fps_comparison.png": "generated from measured data",
     "ram_comparison.png": "generated from measured data",
     "cpu_comparison.png": "generated from measured data",
-    "model_size_comparison.png": "generated from measured data"
+    "model_size_comparison.png": "generated from measured data",
+    "accuracy_comparison.png": "generated from labeled ground truth",
+    "accuracy_vs_fps.png": "generated from labeled ground truth"
   }
 }

@@ -1,5 +1,6 @@
 from pathlib import Path
 import csv
+import hashlib
 import json
 
 import cv2
@@ -74,17 +75,44 @@ def test_prediction_agreement_is_not_labeled_accuracy():
 
 
 def test_comparability_requires_all_models_and_source_id():
+    source_sha = "a" * 64
     rows = [
-        {"name": name, "status": "ok", "architecture": "YOLO11n", "class_names": {0: "person"}}
-        for name in ("FP32", "FP16", "INT8")
+        {
+            "name": name,
+            "status": "ok",
+            "architecture": "YOLO11n",
+            "class_names": {0: "person"},
+            "input_dimensions": [1, 3, 640, 640],
+            "source_model_id": source_sha,
+            **({"weights_sha256": source_sha} if name == "BASE" else {}),
+        }
+        for name in bench.MODEL_ORDER
     ]
     result = bench.model_compatibility(rows, None)
-    assert result["comparable"] is False
-    assert "provenance" in result["reason"]
-
-    result = bench.model_compatibility(rows, "verified-model-sha")
     assert result["comparable"] is True
-    assert result["source_model_id"] == "verified-model-sha"
+    assert result["base_sha256"] == source_sha
+
+    without_base = bench.model_compatibility(rows[1:], source_sha)
+    assert without_base["comparable"] is False
+    assert "BASE" in without_base["reason"]
+
+    unverified = [dict(row) for row in rows]
+    unverified[-1]["source_model_id"] = None
+    result = bench.model_compatibility(unverified, source_sha)
+    assert result["comparable"] is False
+    assert "metadata" in result["reason"]
+
+    no_dimensions = [dict(row) for row in rows]
+    no_dimensions[1]["input_dimensions"] = None
+    result = bench.model_compatibility(no_dimensions, source_sha)
+    assert result["comparable"] is False
+    assert "dimensions" in result["reason"]
+
+    no_classes = [dict(row) for row in rows]
+    no_classes[1]["class_names"] = {}
+    result = bench.model_compatibility(no_classes, source_sha)
+    assert result["comparable"] is False
+    assert "Class" in result["reason"]
 
 
 def test_no_overall_winner_without_accuracy_or_complete_variants():
@@ -92,6 +120,26 @@ def test_no_overall_winner_without_accuracy_or_complete_variants():
     result = bench.choose_winner(rows, {"comparable": False, "reason": "missing variants"}, False)
     assert result["winner"] is None
     assert result["reason"] == "missing variants"
+
+    compatibility = {"comparable": True}
+    result = bench.choose_winner(rows, compatibility, True)
+    assert result["winner"] is None
+    assert "four models" in result["reason"]
+
+
+def test_choose_winner_scores_all_four_valid_results():
+    rows = [
+        {
+            "name": name,
+            "status": "ok",
+            "accuracy": {"available": True, "map50_95": 0.6},
+            "pipeline_latency_mean_ms": index + 1.0,
+            "resources": {"process_ram_avg_mb": 100.0 + index},
+        }
+        for index, name in enumerate(bench.MODEL_ORDER)
+    ]
+    result = bench.choose_winner(rows, {"comparable": True}, True)
+    assert result["winner"] == "BASE"
 
 
 def test_yolo_postprocess_rejects_non_finite_output():
@@ -122,6 +170,20 @@ def test_accuracy_labels_scale_to_model_input_dimensions(tmp_path: Path):
     assert ground_truths[0][0]["box"] == [160.0, 192.0, 480.0, 448.0]
 
 
+def test_accuracy_resolves_adjacent_yolo_labels(tmp_path: Path):
+    image = tmp_path / "frame.jpg"
+    image.write_bytes(b"image placeholder")
+    label = tmp_path / "frame.txt"
+    label.write_text("0 0.5 0.5 0.5 0.4\n", encoding="utf-8")
+    data_yaml = tmp_path / "dataset.yaml"
+    data_yaml.write_text("path: .\nval: .\nnames:\n  0: person\n", encoding="utf-8")
+
+    pairs, error = bench.split_to_images(data_yaml, "val")
+
+    assert error is None
+    assert pairs == [(image, label)]
+
+
 def test_deterministic_synthetic_image_is_repeatable():
     first = bench.deterministic_synthetic_sample(64)
     second = bench.deterministic_synthetic_sample(64)
@@ -139,7 +201,12 @@ def test_run_without_models_or_images_writes_missing_report_without_synthetic_da
     monkeypatch.setattr(
         bench,
         "MODEL_PATHS",
-        {name: tmp_path / "models" / f"person_{name.lower()}" for name in ("FP32", "FP16", "INT8")},
+        {
+            "BASE": tmp_path / "Model" / "best.pt",
+            "FP32": tmp_path / "models" / "person_fp32",
+            "FP16": tmp_path / "models" / "person_fp16",
+            "INT8": tmp_path / "models" / "person_int8",
+        },
     )
     output_dir = tmp_path / "benchmark" / "results"
     args = bench.parse_args(["--output-dir", str(output_dir), "--max-images", "0"])
@@ -149,13 +216,84 @@ def test_run_without_models_or_images_writes_missing_report_without_synthetic_da
     assert report["data"]["type"] == "NONE"
     assert report["data"]["image_count"] == 0
     assert report["selection"]["winner"] is None
-    assert [result["status"] for result in report["results"]] == ["missing", "missing", "missing"]
+    assert [result["name"] for result in report["results"]] == list(bench.MODEL_ORDER)
+    assert [result["status"] for result in report["results"]] == ["missing"] * 4
     assert (output_dir / "benchmark_results.csv").is_file()
     assert (output_dir / "benchmark_summary.json").is_file()
     assert (output_dir / "benchmark_report.txt").is_file()
     saved = json.loads((output_dir / "benchmark_summary.json").read_text(encoding="utf-8"))
     assert saved["data"]["type"] == "NONE"
     csv_rows = list(csv.DictReader((output_dir / "benchmark_results.csv").open(encoding="utf-8")))
-    assert len(csv_rows) == 3
+    assert len(csv_rows) == 4
     assert all(row["status"] == "missing" for row in csv_rows)
     assert not list(output_dir.glob("*.png"))
+
+
+def test_load_base_model_uses_ultralytics_and_records_real_sha256(monkeypatch, tmp_path: Path):
+    weights = tmp_path / "best.pt"
+    checkpoint = b"x" * (1024 * 1024)
+    weights.write_bytes(checkpoint)
+
+    class FakeInnerModel:
+        yaml = {"yaml_file": "yolo11.yaml", "scale": "n"}
+        stride = np.array([8, 16, 32])
+
+    class FakeYOLO:
+        names = {0: "person"}
+        task = "detect"
+        model = FakeInnerModel()
+
+        def to(self, device):
+            self.device = device
+            return self
+
+    monkeypatch.setattr(bench, "create_ultralytics_model", lambda path: FakeYOLO())
+    monkeypatch.setattr(bench, "torch_device_for_benchmark", lambda device: "cpu")
+
+    loaded = bench.load_base_model(weights, "CPU", 640)
+
+    assert loaded.model_path == weights
+    assert loaded.device == "cpu"
+    assert loaded.architecture == "YOLO11n"
+    assert loaded.class_names == {0: "person"}
+    assert loaded.input_shape == (1, 3, 640, 640)
+    assert loaded.weight_file_sha256 == hashlib.sha256(checkpoint).hexdigest()
+    assert loaded.model_size_mb == 1.0
+
+
+def test_ultralytics_detections_convert_to_common_xyxy_format():
+    boxes = type("Boxes", (), {
+        "xyxy": np.array([[1.0, 2.0, 11.0, 12.0]]),
+        "conf": np.array([0.85]),
+        "cls": np.array([0.0]),
+    })()
+    results = [type("Result", (), {"boxes": boxes})()]
+
+    assert bench.ultralytics_detections(results) == [
+        {"class_id": 0, "confidence": 0.85, "box": [1.0, 2.0, 11.0, 12.0]}
+    ]
+
+
+def test_base_accuracy_uses_shared_detection_metrics(monkeypatch, tmp_path: Path):
+    weights = tmp_path / "best.pt"
+    weights.write_bytes(b"weights")
+    loaded = bench.LoadedBaseModel(
+        name="BASE", model_path=weights, model=object(), input_shape=(1, 3, 640, 640),
+        input_layout="NCHW", architecture="YOLO11n", class_names={0: "person"}, metadata={}, device="cpu",
+        load_ms=1.0, model_size_mb=0.1, weight_file_sha256="a" * 64,
+        provenance_id="a" * 64,
+    )
+    prediction = [{"class_id": 0, "confidence": 0.9, "box": [0, 0, 100, 100]}]
+    monkeypatch.setattr(
+        bench, "timed_base_prediction", lambda *args: ({"pipeline_ms": 1.0}, prediction)
+    )
+    sample = bench.ImageSample("image.jpg", None, np.zeros((10, 10, 3), dtype=np.uint8), "REAL")
+
+    result = bench.evaluate_model_accuracy(
+        loaded, [sample], [ [{"class_id": 0, "box": [0, 0, 100, 100]}] ], 640, 0.35, 0.45
+    )
+
+    assert result["available"] is True
+    assert result["precision"] == 1.0
+    assert result["recall"] == 1.0
+    assert result["map50_95"] == 1.0

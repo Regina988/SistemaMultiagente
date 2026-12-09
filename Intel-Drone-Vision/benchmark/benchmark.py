@@ -39,10 +39,12 @@ except ImportError:
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_RESULTS = Path(__file__).resolve().parent / "results"
 MODEL_PATHS = {
+    "BASE": PROJECT_ROOT / "Model" / "best.pt",
     "FP32": PROJECT_ROOT / "models" / "person_fp32",
     "FP16": PROJECT_ROOT / "models" / "person_fp16",
     "INT8": PROJECT_ROOT / "models" / "person_int8",
 }
+MODEL_ORDER = ("BASE", "FP32", "FP16", "INT8")
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp"}
 HUMAN_NAMES = {"person", "pedestrian", "people"}
 
@@ -82,7 +84,33 @@ class LoadedModel:
     provenance_id: str | None
 
 
+@dataclass
+class LoadedBaseModel:
+    name: str
+    model_path: Path
+    model: Any
+    input_shape: tuple[int | None, ...]
+    input_layout: str
+    architecture: str
+    class_names: dict[int, str]
+    metadata: dict[str, Any]
+    device: str
+    load_ms: float
+    model_size_mb: float
+    weight_file_sha256: str
+    provenance_id: str
+
+
 def as_json_value(value: Any) -> Any:
+    if hasattr(value, "detach"):
+        value = value.detach()
+    if hasattr(value, "cpu") and hasattr(value, "tolist"):
+        value = value.cpu().tolist()
+    elif hasattr(value, "tolist") and not isinstance(value, (np.ndarray, np.generic)):
+        try:
+            value = value.tolist()
+        except (AttributeError, TypeError):
+            pass
     if isinstance(value, (np.integer,)):
         return int(value)
     if isinstance(value, (np.floating,)):
@@ -357,7 +385,73 @@ def load_openvino_model(name: str, model_dir: Path, device: str, source_id: str 
         compile_ms=compile_ms,
         model_size_mb=model_size(model_dir),
         weight_file_sha256=sha256_file(weights_path),
-        provenance_id=source_id or model_provenance(metadata),
+        provenance_id=model_provenance(metadata),
+    )
+
+
+def create_ultralytics_model(model_path: Path) -> Any:
+    from ultralytics import YOLO
+    return YOLO(str(model_path))
+
+
+def torch_device_for_benchmark(device: str) -> str:
+    if device.upper() == "CPU":
+        return "cpu"
+    if device.upper().startswith("GPU"):
+        import torch
+        if torch.cuda.is_available():
+            return "cuda"
+        raise RuntimeError(f"PyTorch cannot honor device {device!r}: CUDA is unavailable")
+    raise RuntimeError(f"PyTorch BASE supports CPU or CUDA, not benchmark device {device!r}")
+
+
+def load_base_model(model_path: Path, device: str, image_size: int) -> LoadedBaseModel:
+    if not model_path.is_file():
+        raise FileNotFoundError(f"BASE PyTorch weights not found: {model_path}")
+    torch_device = torch_device_for_benchmark(device)
+    load_start = time.perf_counter()
+    model = create_ultralytics_model(model_path)
+    model.to(torch_device)
+    load_ms = (time.perf_counter() - load_start) * 1000
+
+    names_value = getattr(model, "names", {}) or {}
+    if isinstance(names_value, list):
+        class_names = {index: str(name) for index, name in enumerate(names_value)}
+    elif isinstance(names_value, dict):
+        class_names = {int(key): str(value) for key, value in names_value.items()}
+    else:
+        class_names = {}
+    inner_model = getattr(model, "model", None)
+    model_yaml = getattr(inner_model, "yaml", {}) or {}
+    yaml_file = str(model_yaml.get("yaml_file", "")) if isinstance(model_yaml, dict) else ""
+    scale = str(model_yaml.get("scale", "")) if isinstance(model_yaml, dict) else ""
+    architecture_text = f"{yaml_file} {scale} {type(inner_model).__name__}"
+    architecture_match = re.search(r"yolo\s*11\s*([nslmx])|yolo11([nslmx])", architecture_text, re.IGNORECASE)
+    scale_match = re.search(r"yolo11(?:\.yaml)?\s+([nslmx])", architecture_text, re.IGNORECASE)
+    architecture_scale = next((group for group in architecture_match.groups() if group), None) if architecture_match else None
+    architecture_scale = architecture_scale or (scale_match.group(1) if scale_match else None)
+    architecture = f"YOLO11{architecture_scale.lower()}" if architecture_scale else "unknown"
+    metadata = {
+        "task": getattr(model, "task", None),
+        "stride": as_json_value(getattr(inner_model, "stride", None)),
+        "model_yaml": yaml_file or None,
+        "scale": scale or None,
+    }
+    digest = sha256_file(model_path)
+    return LoadedBaseModel(
+        name="BASE",
+        model_path=model_path,
+        model=model,
+        input_shape=(1, 3, image_size, image_size),
+        input_layout="NCHW",
+        architecture=architecture,
+        class_names=class_names,
+        metadata=metadata,
+        device=torch_device,
+        load_ms=load_ms,
+        model_size_mb=round(model_path.stat().st_size / (1024 * 1024), 4),
+        weight_file_sha256=digest,
+        provenance_id=digest,
     )
 
 
@@ -628,6 +722,52 @@ def timed_inference(model: LoadedModel, frame: np.ndarray, image_size: int,
     }, detections
 
 
+def ultralytics_detections(results: Any) -> list[dict[str, Any]]:
+    if not results:
+        return []
+    boxes = getattr(results[0], "boxes", None)
+    if boxes is None:
+        return []
+
+    def array(value: Any) -> np.ndarray:
+        if hasattr(value, "detach"):
+            value = value.detach()
+        if hasattr(value, "cpu"):
+            value = value.cpu()
+        if hasattr(value, "numpy"):
+            value = value.numpy()
+        return np.asarray(value)
+
+    xyxy = array(boxes.xyxy).reshape(-1, 4)
+    confidences = array(boxes.conf).reshape(-1)
+    classes = array(boxes.cls).reshape(-1)
+    detections = []
+    for box, confidence, class_id in zip(xyxy, confidences, classes):
+        detections.append({
+            "class_id": int(class_id),
+            "confidence": float(confidence),
+            "box": [float(value) for value in box],
+        })
+    return detections
+
+
+def timed_base_prediction(model: LoadedBaseModel, frame: np.ndarray, image_size: int,
+                          confidence: float, iou: float) -> tuple[dict[str, float], list[dict[str, Any]]]:
+    start = time.perf_counter()
+    results = model.model.predict(
+        source=frame,
+        imgsz=image_size,
+        conf=confidence,
+        iou=iou,
+        device=model.device,
+        verbose=False,
+        save=False,
+    )
+    detections = ultralytics_detections(results)
+    total_ms = (time.perf_counter() - start) * 1000
+    return {"pipeline_ms": total_ms, "predict_call_ms": total_ms}, detections
+
+
 def summarize(values: list[float]) -> dict[str, float | None]:
     return {
         "mean_ms": safe_mean(values),
@@ -723,6 +863,82 @@ def benchmark_loaded_model(model: LoadedModel, samples: list[ImageSample], warmu
     }
 
 
+def benchmark_loaded_base(model: LoadedBaseModel, samples: list[ImageSample], warmup: int, iterations: int,
+                          repetitions: int, image_size: int, confidence: float, iou: float) -> dict[str, Any]:
+    if not samples:
+        raise ValueError("No real or synthetic images available")
+    print(f"[BASE] warmup={warmup}, iterations={iterations}, repetitions={repetitions}")
+    for index in range(warmup):
+        timed_base_prediction(model, samples[index % len(samples)].frame, image_size, confidence, iou)
+
+    repetition_results = []
+    final_predictions: dict[str, list[dict[str, Any]]] = {}
+    sampler = ResourceSampler(model.device)
+    sampler.start()
+    try:
+        for repetition in range(repetitions):
+            pipeline_values = []
+            repeat_predictions = {}
+            for index in range(iterations):
+                sample = samples[index % len(samples)]
+                timing, detections = timed_base_prediction(
+                    model, sample.frame, image_size, confidence, iou
+                )
+                pipeline_values.append(timing["pipeline_ms"])
+                repeat_predictions[sample.name] = detections
+            summarized = summarize(pipeline_values)
+            repetition_results.append({
+                "repetition": repetition + 1,
+                "timings": {
+                    "pipeline_ms": summarized,
+                    "predict_call_ms": summarized,
+                },
+                "samples_measured": iterations,
+            })
+            final_predictions = repeat_predictions
+    finally:
+        resources = sampler.stop()
+
+    pipeline_by_repeat = [rep["timings"]["pipeline_ms"]["mean_ms"] for rep in repetition_results]
+    pipeline_mean = safe_mean([value for value in pipeline_by_repeat if value is not None])
+    return {
+        "name": "BASE",
+        "status": "ok",
+        "model_path": str(model.model_path),
+        "model_dir": str(model.model_path.parent),
+        "model_size_mb": model.model_size_mb,
+        "architecture": model.architecture,
+        "class_count": len(model.class_names) if model.class_names else None,
+        "class_names": model.class_names,
+        "metadata": model.metadata,
+        "weight_storage_precision": "PyTorch checkpoint",
+        "runtime_execution_precision": "PyTorch selected device; precision not inferred",
+        "input_dimensions": list(model.input_shape),
+        "input_layout": "NCHW",
+        "output_dimensions": None,
+        "execution_devices": [model.device],
+        "execution_device_names": [model.device],
+        "model_loading_ms": model.load_ms,
+        "model_compilation_ms": 0.0,
+        "parameter_count": None,
+        "source_model_id": model.provenance_id,
+        "weights_sha256": model.weight_file_sha256,
+        "repetitions": repetition_results,
+        "inference_latency_mean_ms": None,
+        "inference_latency_stdev_across_repetitions_ms": None,
+        "pipeline_latency_mean_ms": pipeline_mean,
+        "predict_call_latency_mean_ms": pipeline_mean,
+        "pipeline_latency_stdev_across_repetitions_ms": safe_stdev(
+            [value for value in pipeline_by_repeat if value is not None]
+        ),
+        "inference_fps": None,
+        "pipeline_throughput_images_per_second": 1000.0 / pipeline_mean if pipeline_mean else None,
+        "resources": resources,
+        "predictions": final_predictions,
+        "accuracy": None,
+    }
+
+
 def split_to_images(data_yaml: Path, split: str) -> tuple[list[tuple[Path, Path]], str | None]:
     if yaml is None:
         return [], "PyYAML is not installed"
@@ -773,7 +989,9 @@ def split_to_images(data_yaml: Path, split: str) -> tuple[list[tuple[Path, Path]
             parts[image_index] = "labels"
             label_path = Path(*parts).with_suffix(".txt")
         except ValueError:
-            label_path = image_path.parent.parent / "labels" / image_path.parent.name / f"{image_path.stem}.txt"
+            conventional_label = image_path.parent.parent / "labels" / image_path.parent.name / f"{image_path.stem}.txt"
+            adjacent_label = image_path.with_suffix(".txt")
+            label_path = adjacent_label if adjacent_label.is_file() else conventional_label
         pairs.append((image_path, label_path))
     return pairs, None
 
@@ -940,13 +1158,18 @@ def load_accuracy_samples(
     return samples, labels, None
 
 
-def evaluate_model_accuracy(model: LoadedModel, samples: list[ImageSample], ground_truths: list[list[dict[str, Any]]],
+def evaluate_model_accuracy(model: LoadedModel | LoadedBaseModel, samples: list[ImageSample], ground_truths: list[list[dict[str, Any]]],
                             image_size: int, confidence: float, iou: float) -> dict[str, Any]:
     predictions = []
-    infer_request = model.compiled.create_infer_request()
-    for sample in samples:
-        _, detections = timed_inference(model, sample.frame, image_size, 0.001, iou, infer_request)
-        predictions.append(detections)
+    if isinstance(model, LoadedBaseModel):
+        for sample in samples:
+            _, detections = timed_base_prediction(model, sample.frame, image_size, 0.001, iou)
+            predictions.append(detections)
+    else:
+        infer_request = model.compiled.create_infer_request()
+        for sample in samples:
+            _, detections = timed_inference(model, sample.frame, image_size, 0.001, iou, infer_request)
+            predictions.append(detections)
     return detection_metrics(predictions, ground_truths, confidence)
 
 
@@ -1001,14 +1224,38 @@ def model_compatibility(results: list[dict[str, Any]], cli_source_id: str | None
     input_shapes = {json.dumps(item.get("input_dimensions"), sort_keys=True) for item in available}
     if len(architectures) != 1 or "unknown" in architectures:
         return {"comparable": False, "reason": "Model architectures are not verified as equal", "missing_models": []}
-    if len(class_sets) != 1:
+    if len(class_sets) != 1 or any(not item.get("class_names") for item in available):
         return {"comparable": False, "reason": "Class metadata differs between model variants", "missing_models": []}
-    if len(input_shapes) != 1:
+    if len(input_shapes) != 1 or any(not item.get("input_dimensions") or any(dimension is None for dimension in item["input_dimensions"]) for item in available):
         return {"comparable": False, "reason": "Input tensor dimensions differ between model variants", "missing_models": []}
-    provenance = {cli_source_id} if cli_source_id else {item.get("source_model_id") for item in available}
-    if None in provenance or len(provenance) != 1:
-        return {"comparable": False, "reason": "Common source-weight provenance is unverified; use --source-id only when all variants were exported from the same weights", "missing_models": []}
-    return {"comparable": True, "reason": None, "missing_models": [], "source_model_id": next(iter(provenance))}
+    base = next(item for item in available if item["name"] == "BASE")
+    base_sha = base.get("weights_sha256") or base.get("source_model_id")
+    if not isinstance(base_sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", base_sha):
+        return {"comparable": False, "reason": "BASE SHA256 is unavailable; common weight provenance cannot be verified", "missing_models": []}
+
+    def matches_base_sha(value: Any) -> bool:
+        if not isinstance(value, str):
+            return False
+        hashes = re.findall(r"[0-9a-fA-F]{64}", value)
+        return bool(hashes) and hashes[-1].casefold() == base_sha.casefold()
+
+    if cli_source_id and not matches_base_sha(cli_source_id):
+        return {"comparable": False, "reason": "--source-id does not match the SHA256 of Model/best.pt", "missing_models": []}
+    unverified = [item["name"] for item in available if not matches_base_sha(item.get("source_model_id"))]
+    if unverified:
+        return {
+            "comparable": False,
+            "reason": f"Source provenance is not verified against BASE SHA256 for: {', '.join(unverified)}; OpenVINO metadata must record the source hash",
+            "missing_models": [],
+            "base_sha256": base_sha,
+        }
+    return {
+        "comparable": True,
+        "reason": None,
+        "missing_models": [],
+        "source_model_id": base_sha,
+        "base_sha256": base_sha,
+    }
 
 
 def choose_winner(results: list[dict[str, Any]], compatibility: dict[str, Any], accuracy_available: bool) -> dict[str, Any]:
@@ -1021,11 +1268,17 @@ def choose_winner(results: list[dict[str, Any]], compatibility: dict[str, Any], 
         item for item in results
         if item.get("status") == "ok" and (item.get("accuracy") or {}).get("available")
     ]
-    if len(candidates) != 3:
-        return {"winner": None, "reason": "All three models need valid accuracy and performance results"}
+    if {item.get("name") for item in candidates} != set(MODEL_PATHS):
+        return {"winner": None, "reason": "All four models need valid accuracy and performance results"}
+    if any(not isinstance(item.get("accuracy", {}).get("map50_95"), (int, float)) for item in candidates):
+        return {"winner": None, "reason": "All four models need valid mAP50-95 values"}
+    if any(not isinstance(item.get("pipeline_latency_mean_ms"), (int, float)) or item["pipeline_latency_mean_ms"] <= 0 for item in candidates):
+        return {"winner": None, "reason": "All four models need valid pipeline latency"}
+    if any(not isinstance(item.get("resources", {}).get("process_ram_avg_mb"), (int, float)) or item["resources"]["process_ram_avg_mb"] <= 0 for item in candidates):
+        return {"winner": None, "reason": "All four models need valid process RAM measurements"}
 
-    fastest = min(item["pipeline_latency_mean_ms"] for item in candidates if item["pipeline_latency_mean_ms"])
-    min_ram = min(item["resources"]["process_ram_avg_mb"] for item in candidates if item["resources"]["process_ram_avg_mb"])
+    fastest = min(item["pipeline_latency_mean_ms"] for item in candidates)
+    min_ram = min(item["resources"]["process_ram_avg_mb"] for item in candidates)
     def score(item):
         accuracy = item["accuracy"]["map50_95"]
         speed = fastest / item["pipeline_latency_mean_ms"] if item["pipeline_latency_mean_ms"] else 0.0
@@ -1087,7 +1340,22 @@ def performance_leaders(results: list[dict[str, Any]]) -> dict[str, Any]:
 
 def benchmark_entry(model_name: str, model_dir: Path, samples: list[ImageSample], device: str,
                     warmup: int, iterations: int, repetitions: int, image_size: int,
-                    confidence: float, iou: float, source_id: str | None) -> tuple[dict[str, Any], LoadedModel | None]:
+                    confidence: float, iou: float, source_id: str | None
+                    ) -> tuple[dict[str, Any], LoadedModel | LoadedBaseModel | None]:
+    if model_name == "BASE":
+        try:
+            loaded_base = load_base_model(model_dir, device, image_size)
+            result = benchmark_loaded_base(
+                loaded_base, samples, warmup, iterations, repetitions, image_size, confidence, iou
+            )
+            return result, loaded_base
+        except Exception as exc:
+            return {
+                "name": model_name,
+                "status": "load_or_inference_error",
+                "model_dir": str(model_dir),
+                "error": f"{type(exc).__name__}: {exc}",
+            }, None
     xml_path, file_error = find_model_files(model_dir)
     if file_error:
         return {"name": model_name, "status": "missing", "model_dir": str(model_dir), "error": file_error}, None
@@ -1135,7 +1403,7 @@ def generate_plots(results: list[dict[str, Any]], output_dir: Path) -> dict[str,
         "fps_comparison.png": ("pipeline_throughput_images_per_second", "Pipeline throughput", "images/second"),
         "ram_comparison.png": ("resources.process_ram_avg_mb", "Mean process RAM", "MB"),
         "cpu_comparison.png": ("resources.process_cpu_avg_percent", "Mean Python process CPU", "% of total machine capacity"),
-        "model_size_comparison.png": ("model_size_mb", "Model directory size", "MB"),
+        "model_size_comparison.png": ("model_size_mb", "Model size", "MB"),
     }
     generated = {}
     for filename, (field, title, ylabel) in plots.items():
@@ -1238,18 +1506,19 @@ def environment_report(core: ov.Core, device: str) -> dict[str, Any]:
 
 
 def metric_table(results: list[dict[str, Any]]) -> str:
-    columns = ["Metric", "FP32", "FP16", "INT8"]
+    columns = ["Metric", "BASE", "FP32", "FP16", "INT8"]
     fields = [
         ("Model status", "status"),
         ("Weight storage precision", "weight_storage_precision"),
         ("Runtime execution precision", "runtime_execution_precision"),
-        ("OpenVINO execution device", "execution_devices"),
+        ("Execution device", "execution_devices"),
         ("Input dimensions", "input_dimensions"),
         ("Class count", "class_count"),
         ("Model size (MB)", "model_size_mb"),
         ("Model load (ms)", "model_loading_ms"),
         ("Compile (ms)", "model_compilation_ms"),
-        ("Inference avg (ms)", "inference_latency_mean_ms"),
+        ("OpenVINO inference-only avg (ms)", "inference_latency_mean_ms"),
+        ("BASE YOLO.predict() total avg (ms)", "predict_call_latency_mean_ms"),
         ("Inference P50 (ms)", "inference_p50_ms"),
         ("Inference P90 (ms)", "inference_p90_ms"),
         ("Inference P95 (ms)", "inference_p95_ms"),
@@ -1261,24 +1530,31 @@ def metric_table(results: list[dict[str, Any]]) -> str:
         ("Pipeline P99 (ms)", "pipeline_p99_ms"),
         ("Pipeline FPS", "pipeline_throughput_images_per_second"),
         ("Process CPU avg (%)", "process_cpu_avg_percent"),
+        ("Process CPU max (%)", "process_cpu_max_percent"),
         ("Process RAM avg (MB)", "process_ram_avg_mb"),
+        ("Process RAM max (MB)", "process_ram_max_mb"),
         ("Precision (real GT)", "precision"),
         ("Recall (real GT)", "recall"),
         ("F1 (real GT)", "f1"),
         ("mAP50 (real GT)", "map50"),
         ("mAP50-95 (real GT)", "map50_95"),
+        ("Prediction agreement vs FP32", "prediction_agreement"),
     ]
     by_name = {item["name"]: item for item in results}
     table_rows = []
     for label, key in fields:
         cells = [label]
-        for name in ("FP32", "FP16", "INT8"):
+        for name in MODEL_ORDER:
             item = by_name.get(name, {})
             value = item.get(key)
             if key in {"precision", "recall", "f1", "map50", "map50_95"}:
                 accuracy = item.get("accuracy") or {}
                 value = accuracy.get(key) if accuracy.get("available") else None
-            elif key in {"process_cpu_avg_percent", "process_ram_avg_mb"}:
+            elif key == "prediction_agreement":
+                value = item.get("prediction_agreement_vs_fp32", {}).get("mean_agreement")
+            elif key == "predict_call_latency_mean_ms":
+                value = item.get("pipeline_latency_mean_ms") if item.get("name") == "BASE" else None
+            elif key in {"process_cpu_avg_percent", "process_cpu_max_percent", "process_ram_avg_mb", "process_ram_max_mb"}:
                 value = item.get("resources", {}).get(key)
             elif key == "pipeline_p95_ms":
                 repeat_values = [rep.get("timings", {}).get("pipeline_ms", {}).get("p95_ms") for rep in item.get("repetitions", [])]
@@ -1312,7 +1588,8 @@ def write_outputs(results: list[dict[str, Any]], report: dict[str, Any], output_
         "preprocessing_mean_ms", "postprocessing_mean_ms", "fps_inference", "throughput_pipeline_images_s",
         "model_size_mb", "model_load_ms", "model_compile_ms", "execution_device",
         "process_cpu_avg_percent", "process_cpu_max_percent", "process_ram_avg_mb", "process_ram_max_mb",
-        "gpu_utilization_avg_percent", "gpu_memory_max_mb", "precision", "recall", "f1", "map50", "map50_95", "error",
+        "gpu_utilization_avg_percent", "gpu_memory_max_mb", "precision", "recall", "f1", "map50", "map50_95",
+        "weights_sha256", "weights_bin_sha256", "source_model_id", "predict_call_mean_ms", "pipeline_definition", "error",
     ]
     with csv_path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=fieldnames)
@@ -1327,7 +1604,7 @@ def write_outputs(results: list[dict[str, Any]], report: dict[str, Any], output_
             resources = item.get("resources", {})
             for repetition in item.get("repetitions", []):
                 timings = repetition["timings"]
-                inference = timings["inference_ms"]
+                inference = timings.get("inference_ms", {})
                 pipeline = timings["pipeline_ms"]
                 row = {
                     "model": item["name"],
@@ -1340,20 +1617,20 @@ def write_outputs(results: list[dict[str, Any]], report: dict[str, Any], output_
                     "device": ",".join(item.get("execution_devices", [])),
                     "repetition": repetition["repetition"],
                     "samples": repetition["samples_measured"],
-                    "inference_mean_ms": inference["mean_ms"],
-                    "inference_stdev_ms": inference["stdev_ms"],
-                    "inference_p50_ms": inference["p50_ms"],
-                    "inference_p90_ms": inference["p90_ms"],
-                    "inference_p95_ms": inference["p95_ms"],
-                    "inference_p99_ms": inference["p99_ms"],
+                    "inference_mean_ms": inference.get("mean_ms"),
+                    "inference_stdev_ms": inference.get("stdev_ms"),
+                    "inference_p50_ms": inference.get("p50_ms"),
+                    "inference_p90_ms": inference.get("p90_ms"),
+                    "inference_p95_ms": inference.get("p95_ms"),
+                    "inference_p99_ms": inference.get("p99_ms"),
                     "pipeline_mean_ms": pipeline["mean_ms"],
                     "pipeline_stdev_ms": pipeline["stdev_ms"],
                     "pipeline_p50_ms": pipeline["p50_ms"],
                     "pipeline_p95_ms": pipeline["p95_ms"],
                     "pipeline_p99_ms": pipeline["p99_ms"],
-                    "preprocessing_mean_ms": timings["preprocessing_ms"]["mean_ms"],
-                    "postprocessing_mean_ms": timings["postprocessing_ms"]["mean_ms"],
-                    "fps_inference": 1000 / inference["mean_ms"] if inference["mean_ms"] else None,
+                    "preprocessing_mean_ms": timings.get("preprocessing_ms", {}).get("mean_ms"),
+                    "postprocessing_mean_ms": timings.get("postprocessing_ms", {}).get("mean_ms"),
+                    "fps_inference": 1000 / inference["mean_ms"] if inference.get("mean_ms") else None,
                     "throughput_pipeline_images_s": 1000 / pipeline["mean_ms"] if pipeline["mean_ms"] else None,
                     "model_size_mb": item["model_size_mb"],
                     "model_load_ms": item["model_loading_ms"],
@@ -1370,6 +1647,14 @@ def write_outputs(results: list[dict[str, Any]], report: dict[str, Any], output_
                     "f1": accuracy.get("f1"),
                     "map50": accuracy.get("map50"),
                     "map50_95": accuracy.get("map50_95"),
+                    "weights_sha256": item.get("source_model_id"),
+                    "weights_bin_sha256": item.get("weights_bin_sha256"),
+                    "source_model_id": item.get("source_model_id"),
+                    "predict_call_mean_ms": timings.get("predict_call_ms", {}).get("mean_ms"),
+                    "pipeline_definition": (
+                        "Ultralytics YOLO.predict wall time incl. internal preprocessing/inference/postprocessing"
+                        if item["name"] == "BASE" else "OpenVINO preprocessing + infer + postprocessing"
+                    ),
                 }
                 writer.writerow({key: "N/A" if value is None else value for key, value in row.items()})
 
@@ -1378,7 +1663,7 @@ def write_outputs(results: list[dict[str, Any]], report: dict[str, Any], output_
         encoding="utf-8",
     )
     lines = [
-        "Intel Drone Vision — OpenVINO YOLO11n benchmark",
+        "Intel Drone Vision — YOLO11n PyTorch/OpenVINO benchmark",
         f"Timestamp UTC: {report['environment']['timestamp_utc']}",
         f"Requested device: {report['environment']['requested_device']}",
         f"Data type: {report['data']['type']}",
@@ -1410,8 +1695,12 @@ def write_outputs(results: list[dict[str, Any]], report: dict[str, Any], output_
         "Metric definitions:",
         "- Inference latency measures OpenVINO infer_request.infer only; it excludes model load/compile and preprocessing/postprocessing.",
         "- Pipeline latency is preprocessing + inference + postprocessing for one sequential image.",
+        "- BASE pipeline latency is wall time around Ultralytics YOLO.predict() and detection conversion; it includes Ultralytics preprocessing, PyTorch execution and postprocessing. BASE internal inference-only latency is N/A because its definition is not equivalent to OpenVINO infer_request.infer.",
+        "- BASE model load includes constructing the Ultralytics YOLO object and moving it to the selected PyTorch device; OpenVINO load and compile are reported separately.",
+        "- BASE provenance is its best.pt SHA256. OpenVINO provenance is verified only when each model metadata file records that exact source hash; --source-id cannot substitute for missing metadata.",
         "- FPS inference = 1000 / mean inference latency; pipeline throughput = 1000 / mean pipeline latency.",
         "- Process CPU is normalized to total logical-machine capacity. RAM is the Python process RSS.",
+        "- Process RSS is not model-exclusive: all successfully loaded variants remain resident during sequential measurements, so CPU/RAM values describe this shared benchmark process.",
         "- GPU metrics come from nvidia-smi system telemetry only when the compiled execution device is GPU; they may include other processes.",
         "- Synthetic data, when used, is performance-only and never supplies accuracy ground truth.",
     ])
@@ -1419,7 +1708,7 @@ def write_outputs(results: list[dict[str, Any]], report: dict[str, Any], output_
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Independent FP32/FP16/INT8 YOLO OpenVINO benchmark")
+    parser = argparse.ArgumentParser(description="YOLO11n PyTorch BASE and OpenVINO FP32/FP16/INT8 benchmark")
     parser.add_argument("--device", default="CPU", help="OpenVINO device name, e.g. CPU, GPU.0, GPU.1 or NPU")
     parser.add_argument("--images-dir", type=Path, help="Use images from this file or directory")
     parser.add_argument("--data-yaml", type=Path, help="YOLO dataset YAML for labeled accuracy evaluation")
@@ -1431,7 +1720,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-images", type=int, default=32, help="Maximum common images; 0 means no limit")
     parser.add_argument("--conf", type=float, default=0.35)
     parser.add_argument("--iou", type=float, default=0.45)
-    parser.add_argument("--source-id", help="Verified common source-weights identifier for all three variants")
+    parser.add_argument("--source-id", help="Expected SHA256 identifier; does not replace OpenVINO metadata provenance")
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_RESULTS)
     return parser.parse_args(argv)
 
@@ -1444,9 +1733,18 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
     samples = choose_images(PROJECT_ROOT, args.images_dir, args.max_images)
 
     results = []
-    loaded_models: dict[str, LoadedModel] = {}
+    loaded_models: dict[str, LoadedModel | LoadedBaseModel] = {}
     available_device_names = {item["device"] for item in environment["available_openvino_devices"]}
     for name, model_dir in MODEL_PATHS.items():
+        if name == "BASE":
+            if not model_dir.is_file():
+                results.append({"name": name, "status": "missing", "model_dir": str(model_dir), "error": f"BASE PyTorch weights not found: {model_dir}"})
+                continue
+            try:
+                loaded_models[name] = load_base_model(model_dir, args.device, args.imgsz)
+            except Exception as exc:
+                results.append({"name": name, "status": "load_error", "model_dir": str(model_dir), "error": f"{type(exc).__name__}: {exc}"})
+            continue
         _, model_error = find_model_files(model_dir)
         if model_error:
             results.append({"name": name, "status": "missing", "model_dir": str(model_dir), "error": model_error})
@@ -1495,16 +1793,23 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
     results_by_name = {item["name"]: item for item in results}
     for name, loaded in loaded_models.items():
         try:
-            result = benchmark_loaded_model(
-                loaded, samples, args.warmup, args.iterations, args.repetitions,
-                args.imgsz, args.conf, args.iou,
-            )
+            if isinstance(loaded, LoadedBaseModel):
+                result = benchmark_loaded_base(
+                    loaded, samples, args.warmup, args.iterations, args.repetitions,
+                    args.imgsz, args.conf, args.iou,
+                )
+            else:
+                result = benchmark_loaded_model(
+                    loaded, samples, args.warmup, args.iterations, args.repetitions,
+                    args.imgsz, args.conf, args.iou,
+                )
         except Exception as exc:
             result = {
                 "name": name,
                 "status": "inference_error",
                 "model_dir": str(loaded.model_dir),
-                "xml_path": str(loaded.xml_path),
+                "model_path": str(loaded.model_path) if isinstance(loaded, LoadedBaseModel) else None,
+                "xml_path": None if isinstance(loaded, LoadedBaseModel) else str(loaded.xml_path),
                 "architecture": loaded.architecture,
                 "weight_storage_precision": loaded.storage_precision,
                 "error": f"{type(exc).__name__}: {exc}",
@@ -1530,8 +1835,8 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                     item["accuracy"] = {"available": False, "reason": f"{type(exc).__name__}: {exc}"}
                     accuracy_model_errors[name] = item["accuracy"]["reason"]
         accuracy_status = {
-            "status": "available" if successful_accuracy_models == len(loaded_models) and loaded_models else "partial",
-            "reason": None if not accuracy_model_errors else "One or more model accuracy runs failed",
+            "status": "available" if successful_accuracy_models == len(MODEL_ORDER) and len(loaded_models) == len(MODEL_ORDER) else "partial",
+            "reason": None if successful_accuracy_models == len(MODEL_ORDER) else "Accuracy is not valid for all four models",
             "image_count": len(accuracy_samples),
             "ground_truth_person_boxes": sum(len(items) for items in ground_truths),
             "split": args.split,
@@ -1570,7 +1875,11 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             "confidence_threshold": args.conf,
             "iou_threshold": args.iou,
             "measurement_order": list(MODEL_PATHS),
-            "timing_definition": "Sequential per-image pipeline, model load and compile excluded from latency",
+            "timing_definition": {
+                "BASE": "Wall time around Ultralytics YOLO.predict() and detection conversion; includes preprocessing, PyTorch execution, and postprocessing; load excluded",
+                "OpenVINO": "Sequential preprocessing + infer_request.infer + output processing/NMS; load and compile excluded",
+                "inference_latency_comparable": False,
+            },
         },
         "data": {
             "type": data_type,
@@ -1587,6 +1896,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
         "plots": {},
     }
     output_dir = args.output_dir if args.output_dir.is_absolute() else PROJECT_ROOT / args.output_dir
+    output_dir.mkdir(parents=True, exist_ok=True)
     plots = generate_plots(results, output_dir)
     report["plots"] = plots
     write_outputs(results, report, output_dir)
