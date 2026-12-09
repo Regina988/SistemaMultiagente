@@ -53,9 +53,14 @@ encuadres_camaras: dict[
 origenes_camaras_xz: dict[int, tuple[float, float]] = {}
 evaluador: DroneModel | None = None
 primera_mascara_recibida: asyncio.Event | None = None
+inicio_metricas = time.perf_counter()
+frames_recibidos = 0
+mascaras_recibidas = 0
+latencia_total_ms = 0.0
 
 
 async def recibir_imagenes(websocket):
+    global frames_recibidos, mascaras_recibidas, latencia_total_ms
     print("Cámara de Unity conectada al nodo de visión.")
     try:
         async for mensaje in websocket:
@@ -74,6 +79,7 @@ async def recibir_imagenes(websocket):
                         observation.position,
                         observation.packed_mask,
                     )
+                    mascaras_recibidas += 1
                     if primera_mascara_recibida is not None:
                         primera_mascara_recibida.set()
                     posiciones_drones[observation.camera_id] = observation.position
@@ -101,6 +107,9 @@ async def recibir_imagenes(websocket):
             if frame is None:
                 continue
 
+            latencia_ms = (time.perf_counter() - t_inicio) * 1000
+            frames_recibidos += 1
+            latencia_total_ms += latencia_ms
             alto, ancho = frame.shape[:2]
             ultimos_frames[camera_id] = frame
 
@@ -109,7 +118,7 @@ async def recibir_imagenes(websocket):
                 "detectado": False,
                 "clase": "ninguna",
                 "confianza": 0.0,
-                "latencia_ms": round((time.perf_counter() - t_inicio) * 1000, 2),
+                "latencia_ms": round(latencia_ms, 2),
             }
             await websocket.send(json.dumps(respuesta))
     except websockets.exceptions.ConnectionClosed:
@@ -346,18 +355,58 @@ async def publicar_estado_enjambre(websocket):
     print("Unity conectado al enjambre.")
     loop = asyncio.get_running_loop()
     siguiente_publicacion = loop.time()
+    primer_estado = True
     try:
         while True:
             ahora = loop.time()
             if ahora >= siguiente_publicacion:
                 if evaluador is not None:
                     estado = evaluador.get_swarm_state()
+                    elapsed_s = max(time.perf_counter() - inicio_metricas, 0.001)
+                    estado["vision"] = {
+                        "frames": frames_recibidos,
+                        "visibility_frames": mascaras_recibidas,
+                        "datos_disponibles": frames_recibidos > 0 or mascaras_recibidas > 0,
+                        "fps": round(frames_recibidos / elapsed_s, 2),
+                        "latencia_media_ms": round(
+                            latencia_total_ms / max(frames_recibidos, 1), 2
+                        ),
+                        "coverage_pct": float(evaluador.coverage_pct),
+                        "covered_samples": evaluador.coverage.observed_samples,
+                        "por_dron": [
+                            {
+                                "id": f"MAV_{camera_id}",
+                                "dato_disponible": False,
+                                "detectado": False,
+                                "confianza": 0.0,
+                            }
+                            for camera_id in range(1, NUM_DRONES + 1)
+                        ],
+                    }
                     await websocket.send(json.dumps(estado))
+                    if primer_estado:
+                        print(
+                            "Estado inicial enviado a Unity: "
+                            f"{len(estado['drones'])} drones."
+                        )
+                        primer_estado = False
                 siguiente_publicacion = loop.time() + INTERVALO_PUBLICACION_S
 
             espera = max(siguiente_publicacion - loop.time(), 0.0)
             try:
-                await asyncio.wait_for(websocket.recv(), timeout=espera)
+                mensaje = await asyncio.wait_for(websocket.recv(), timeout=espera)
+                if isinstance(mensaje, str):
+                    try:
+                        payload = json.loads(mensaje)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(payload, dict) and payload.get("tipo") == "mapa_obstaculos":
+                        obstaculos = payload.get("obstaculos")
+                        cantidad = len(obstaculos) if isinstance(obstaculos, list) else 0
+                        print(
+                            "Mapa de obstáculos recibido en el canal de enjambre "
+                            f"({cantidad} elementos)."
+                        )
             except asyncio.TimeoutError:
                 pass
     except websockets.exceptions.ConnectionClosed:
@@ -385,6 +434,12 @@ def guardar_resultados():
 
 async def main():
     global evaluador, primera_mascara_recibida
+    global inicio_metricas, frames_recibidos, mascaras_recibidas
+    global latencia_total_ms
+    inicio_metricas = time.perf_counter()
+    frames_recibidos = 0
+    mascaras_recibidas = 0
+    latencia_total_ms = 0.0
     evaluador = DroneModel(
         {
             "initial_positions": [
