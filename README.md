@@ -8,15 +8,15 @@ Sistema de simulación y coordinación de un enjambre de drones autónomos dentr
 - comunicación entre Unity y Python mediante **WebSockets**;
 - cálculo y visualización de métricas de cobertura.
 
-El proyecto dispone de varios perfiles de ejecución: demostración, visión, coordinación completa con mapa de obstáculos y navegación independiente con Intel/YOLO.
+El proyecto dispone de perfiles de demostración, visión y coordinación completa con mapa de obstáculos. La coordinación admite YOLO en PyTorch (`.pt`) y modelos OpenVINO.
 
 ## Tecnologías
 
-- Unity `6000.0.61f1`, C# y URP;
-- Python 3.11;
+- Unity `6000.6.8f1`, C# y URP;
+- Python 3.11 o 3.12;
 - AgentPy, NumPy y OpenCV;
 - WebSockets;
-- YOLO11n, FastAPI y OpenVINO;
+- YOLO11n, PyTorch, FastAPI y OpenVINO;
 - Unity C# scripts para cámaras, movimiento y recepción del estado del enjambre.
 
 ## Arquitectura
@@ -34,14 +34,13 @@ Unity / unity/droneSim
 
 | Componente | Ruta | Responsabilidad |
 |---|---|---|
-<<<<<<< Updated upstream
-| Proyecto Unity | [`unity/droneSim`](unity/droneSim) | Escena 3D, drones, cámaras y recepción WebSocket |
-| Coordinación | [`python/coordinacion.py`](python/coordinacion.py) | AgentPy, consenso, navegación A*, detección y cobertura |
-| Visión de Unity | [`python/servidor_vision.py`](python/servidor_vision.py) | Recepción de frames y generación del mapa de cobertura |
-| Enjambre de prueba | [`python/servidor_enjambre.py`](python/servidor_enjambre.py) | Servidor básico de demostración en el puerto 8767 |
-| Modelo AgentPy | [`swarm_agents`](swarm_agents) | Modelo, agentes, comunicación, navegación y evaluación |
-| Puente AgentPy | [`agentpy`](agentpy) | Extensión de comunicación y pruebas de integración |
-| Servicio Intel Drone Vision | [`Intel-Drone-Vision`](Intel-Drone-Vision) | Servicio FastAPI independiente para detección por computador |
+| Proyecto Unity | [`unity/droneSim`](unity/droneSim) | Escena 3D, drones, cámaras, selector de cámara y WebSockets |
+| Coordinación | [`python/coordinacion.py`](python/coordinacion.py) | AgentPy, detección, consenso, navegación A* y cobertura |
+| Visión y cobertura demo | [`python/servidor_vision.py`](python/servidor_vision.py) | Recibe frames y muestra cámaras y cobertura acumulada |
+| Enjambre demo | [`python/servidor_enjambre.py`](python/servidor_enjambre.py) | Publicador básico de posiciones de prueba en 8767 |
+| Modelo AgentPy | [`swarm_agents`](swarm_agents) | Agentes, cobertura, métricas y navegación |
+| Comunicación AgentPy | [`agentpy/communication`](agentpy/communication) | Decodifica el paquete de visibilidad `VIS1` |
+| Intel Drone Vision | [`Intel-Drone-Vision`](Intel-Drone-Vision) | Servicio FastAPI independiente para detección visual |
 
 ### Puertos
 
@@ -51,20 +50,11 @@ Unity / unity/droneSim
 | `8766` | Unity → Python | Frames JPEG, pose de cámara y paquete de visibilidad `VIS1` |
 
 No ejecutes simultáneamente servidores que intenten usar el mismo puerto.
-=======
-| `unity/droneSim` | Unity 6000.6.8f1, C#, URP | Simulación 3D y cámaras de los drones |
-| `python/servidor_enjambre.py` | Python, WebSockets | Publicador de posiciones de prueba, alterno e independiente |
-| `python/servidor_vision.py` | Python, OpenCV, AgentPy | Perfil demo integrado: recibe cámaras por 8766, publica enjambre y métricas por 8767 y muestra cobertura |
-| `python/coordinacion.py` | Python, AgentPy, YOLO/OpenVINO | Perfil coordinado: detección, consenso, cobertura y métricas |
-| `swarm_agents` | Python, AgentPy | Modelo, acumulador de cobertura, métricas y navegación |
-| `agentpy/communication` | Python | Decodificador del paquete `VIS1` enviado por Unity |
-| `Intel-Drone-Vision` | Python, FastAPI, YOLO, OpenVINO | Servicio independiente de detección visual |
->>>>>>> Stashed changes
 
 ## Requisitos
 
-- Unity Hub y Unity Editor `6000.0.61f1`;
-- Python 3.11 recomendado;
+- Unity Hub y Unity Editor `6000.6.8f1`;
+- Python 3.11 o 3.12;
 - `pip` y entorno virtual `venv`;
 - Windows, Linux o macOS;
 - OpenCV compatible con el sistema;
@@ -86,7 +76,7 @@ Sigue la guía detallada de [`docs/SETUP_UNITY.md`](docs/SETUP_UNITY.md).
 1. Abre Unity Hub.
 2. Selecciona **Projects → Add → Add project from disk**.
 3. Elige la carpeta `unity/droneSim`.
-4. Confirma la versión `6000.0.61f1`.
+4. Confirma la versión `6000.6.8f1`.
 5. Abre `Assets/Scenes/Bosque.unity`.
 
 Los paquetes y archivos de Unity incluidos en el repositorio no deben reemplazarse salvo que sea necesario.
@@ -139,8 +129,15 @@ Parámetros disponibles:
 
 - `--drones`: cantidad de drones, entre `3` y `12`;
 - `--color`: color objetivo, por ejemplo `naranja`, `rojo`, `azul`, `verde`, `amarillo`, `negro` o `blanco`;
-- `--modelo`: ruta opcional a un modelo exportado en OpenVINO;
-- `--preparar-modelo`: descarga YOLO11n y genera el modelo OpenVINO.
+- `--modelo`: archivo de pesos `.pt` de PyTorch o directorio de modelo OpenVINO con `.xml` y `.bin`;
+- `--preparar-modelo`: descarga YOLO11n y genera el modelo OpenVINO;
+- `--mostrar-ventanas`: muestra las cámaras recibidas y el mapa de cobertura en ventanas OpenCV.
+
+El checkpoint fine-tuned de la ronda 2 está incluido en `Intel-Drone-Vision/runs/personas_yolo11n_gpu_ronda2/weights/best.pt`. Para usarlo desde `python/`:
+
+```bash
+python coordinacion.py --drones 3 --color naranja --modelo ../Intel-Drone-Vision/runs/personas_yolo11n_gpu_ronda2/weights/best.pt
+```
 
 El servidor abre:
 
@@ -225,14 +222,24 @@ La especificación completa está en [`docs/COMUNICACION.md`](docs/COMUNICACION.
 
 ## Pruebas
 
-Desde la raíz:
+Desde la raíz, configura `PYTHONPATH` y ejecuta las pruebas:
 
-```bash
-python python/test_coordinacion.py
-python swarm_agents/test_integracion.py
+PowerShell:
+
+```powershell
+$env:PYTHONPATH = "python;swarm_agents;Intel-Drone-Vision"
+python -m unittest discover -s python -p test_coordinacion.py
+python -m unittest discover -s swarm_agents -p test_integracion.py
 ```
 
-Las pruebas cubren coordinación, navegación, visibilidad, cobertura y la integración del protocolo con Unity.
+Bash (Linux/macOS):
+
+```bash
+PYTHONPATH=python:swarm_agents:Intel-Drone-Vision python -m unittest discover -s python -p test_coordinacion.py
+PYTHONPATH=python:swarm_agents:Intel-Drone-Vision python -m unittest discover -s swarm_agents -p test_integracion.py
+```
+
+Las pruebas cubren coordinación, navegación, visibilidad, cobertura y el protocolo WebSocket; no arrancan Unity. La prueba de inferencia OpenVINO real se omite si el modelo IR local no está descargado.
 
 ## Buenas prácticas de desarrollo
 
@@ -246,7 +253,3 @@ Las pruebas cubren coordinación, navegación, visibilidad, cobertura y la integ
 ## Estado del proyecto
 
 El repositorio incluye una implementación funcional de simulación, comunicación, visión y coordinación. Algunas decisiones finales de integración y mejoras visuales continúan documentadas en [`docs/PENDIENTES_FUNCIONALES.md`](docs/PENDIENTES_FUNCIONALES.md).
-
-## Licencia
-
-Este repositorio no declara actualmente una licencia. Los responsables deben definir una licencia antes de redistribuir o reutilizar el proyecto externamente.
