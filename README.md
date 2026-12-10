@@ -131,6 +131,7 @@ Parámetros disponibles:
 - `--color`: color objetivo, por ejemplo `naranja`, `rojo`, `azul`, `verde`, `amarillo`, `negro` o `blanco`;
 - `--modelo`: archivo de pesos `.pt` de PyTorch o directorio de modelo OpenVINO con `.xml` y `.bin`;
 - `--preparar-modelo`: descarga YOLO11n y genera el modelo OpenVINO;
+- `--sin-vision`: inicia sin YOLO/OpenVINO para probar navegación y obstáculos;
 - `--mostrar-ventanas`: muestra las cámaras recibidas y el mapa de cobertura en ventanas OpenCV.
 
 El checkpoint fine-tuned de la ronda 2 está incluido en `Intel-Drone-Vision/runs/personas_yolo11n_gpu_ronda2/weights/best.pt`. Para usarlo desde `python/`:
